@@ -29,6 +29,7 @@ jobs:
             8.0.x
             9.0.x
             10.0.x
+            11.0.x
 
       - name: Restore dependencies
         run: dotnet restore MagiCore.slnx
@@ -61,7 +62,7 @@ jobs:
             -p:Version="$version" \
             -p:PackageVersion="$version"
 
-      - name: Verify package versions
+      - name: Verify package versions and target frameworks
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -71,6 +72,9 @@ jobs:
               echo "Package $package does not have version $version" >&2
               exit 1
             fi
+            for framework in netstandard2.0 net8.0 net9.0 net10.0 net11.0; do
+              unzip -tq "$package" "lib/$framework/MagiCore.dll"
+            done
           done
 
       - name: Publish to GitHub Packages

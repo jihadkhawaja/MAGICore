@@ -1,12 +1,12 @@
 # Getting started
 
-MagiCore targets .NET Standard 2.0, .NET 8, .NET 9, and .NET 10 and exposes the `MemoryService` API for long-term application memory.
+MagiCore targets .NET Standard 2.0 and .NET 8 through 11. The `MemoryService` API provides long-term application memory on every target.
 
 For a complete executable version of this guide, run the [getting started sample](../samples/GettingStarted/README.md).
 
 ## Install
 
-Install the NuGet package in a compatible .NET Standard 2.0 or .NET 8-10 application:
+Install the NuGet package in a compatible .NET Standard 2.0 or .NET 8–11 application.
 
 ```powershell
 dotnet add package MagiCore

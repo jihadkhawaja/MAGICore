@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- MagiCore now includes a dedicated `net11.0` assembly and runs the full xUnit suite on .NET 11, including the Agent Framework and MCP tests. The existing .NET Standard 2.0 and .NET 8–10 targets remain available.
+
 ### Fixed
 - The built-in stores reuse the saved image embedding for metadata and expiration changes. In-memory and VectorData rollback now restore image embeddings recorded in new history entries.
 - `RecallObjectsAsync` detects conflicting simultaneous positions regardless of sensor names or observation order.
