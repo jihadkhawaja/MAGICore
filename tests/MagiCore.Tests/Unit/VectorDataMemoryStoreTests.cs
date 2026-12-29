@@ -389,6 +389,54 @@ public sealed class VectorDataMemoryStoreTests
     }
 
     [Fact]
+    public async Task PersistentHistoryIsSharedAndPurgedRecordsCannotBeRestoredByOlderServices()
+    {
+        var memories = new InMemoryTestRecordCollection<VectorDataMemoryRecord>("memories", m => m.Id, m => m.Vector);
+        var history = new InMemoryTestRecordCollection<VectorDataHistoryRecord>("history", h => h.Id);
+        var writer = new MemoryService(new VectorDataMemoryStore(memories, history));
+        var original = Assert.Single((await writer.AddAsync("Monday launch", "alice")).Memories);
+        var other = Assert.Single((await writer.AddAsync("Other launch", "bob")).Memories);
+        while (DateTimeOffset.UtcNow <= original.UpdatedAt) await Task.Yield();
+        await writer.UpdateAsync(original.Id, "Friday launch");
+
+        var store = new VectorDataMemoryStore(memories, history);
+        var reopened = new MemoryService(store);
+        var scope = new MemoryFilter(UserId: "alice");
+        var entries = await reopened.GetHistoryAsync(original.Id);
+        Assert.Equal(new[] { MemoryHistoryEvent.Add, MemoryHistoryEvent.Update }, entries.Select(h => h.Event));
+        Assert.Equal(entries.Select(h => h.Id), (await store.GetAllHistoryAsync(scope)).Select(h => h.Id));
+        Assert.Equal(original.Text, Assert.Single(await reopened.GetAllAtAsync(original.UpdatedAt, scope)).Text);
+        await reopened.RollbackAsync(original.UpdatedAt, scope);
+        Assert.Equal(original.Text, (await writer.GetAsync(original.Id))?.Text);
+        Assert.NotNull(await writer.GetAsync(other.Id));
+
+        Assert.Equal(1, await reopened.ForgetAsync(original.Id, scope));
+        Assert.Empty(await writer.GetHistoryAsync(original.Id));
+        Assert.Empty(await writer.GetAllAtAsync(original.UpdatedAt, scope));
+        Assert.Empty((await writer.RollbackToHistoryAsync(entries[0].Id)).AffectedMemoryIds);
+        await writer.RollbackAsync(original.UpdatedAt, scope);
+        Assert.Null(await reopened.GetAsync(original.Id));
+        Assert.NotNull(await writer.GetAsync(other.Id));
+
+        await reopened.ResetAsync();
+        Assert.Empty(await writer.GetHistoryAsync(other.Id));
+        await writer.RollbackAsync(other.UpdatedAt);
+        Assert.Null(await reopened.GetAsync(other.Id));
+    }
+
+    [Fact]
+    public async Task WithoutHistoryCollectionHistoryRemainsLocalToTheAdapter()
+    {
+        var memories = new InMemoryTestRecordCollection<VectorDataMemoryRecord>("memories", m => m.Id, m => m.Vector);
+        var writer = new MemoryService(new VectorDataMemoryStore(memories));
+        var original = Assert.Single((await writer.AddAsync("Monday launch", "alice")).Memories);
+        Assert.Single(await writer.GetHistoryAsync(original.Id));
+        Assert.Empty(await new VectorDataMemoryStore(memories).GetHistoryAsync(original.Id));
+        await writer.ForgetAsync(original.Id, new MemoryFilter("alice"));
+        Assert.Empty(await writer.GetHistoryAsync(original.Id));
+    }
+
+    [Fact]
     public void CollectionDefinition_UsesConfiguredVectorDimensions()
     {
         var definition = VectorDataMemoryStore.CreateMemoryCollectionDefinition(1536);

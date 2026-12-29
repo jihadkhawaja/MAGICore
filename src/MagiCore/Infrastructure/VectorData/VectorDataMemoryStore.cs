@@ -4,12 +4,11 @@ using Microsoft.Extensions.VectorData;
 
 namespace MagiCore;
 
-public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader
+public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader, IMemoryPurgeStore
 {
     private readonly VectorStoreCollection<string, VectorDataMemoryRecord> _collection;
     private readonly VectorStoreCollection<string, VectorDataHistoryRecord>? _historyCollection;
     private readonly VectorDataMemoryStoreOptions _options;
-    private readonly ConcurrentDictionary<string, byte> _trackedKeys = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<MemoryHistoryEntry>> _fallbackHistory = new(StringComparer.Ordinal);
 
     public VectorDataMemoryStore(
@@ -80,7 +79,6 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
 
         var record = VectorDataMemoryRecord.FromMemory(memory, embedding);
         await _collection.UpsertAsync(record, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _trackedKeys[memory.Id] = 0;
     }
 
     public async Task SaveBatchAsync(IReadOnlyList<MemoryWriteRecord> records, CancellationToken cancellationToken = default)
@@ -96,7 +94,6 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
 
         foreach (var record in records)
         {
-            _trackedKeys[record.Memory.Id] = 0;
             await SaveHistoryAsync(record.History, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -303,13 +300,35 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
         return results;
     }
 
+    async Task<IReadOnlyList<Memory>> IMemoryPurgeStore.GetSnapshotsForPurgeAsync(string userId, CancellationToken cancellationToken)
+    {
+        var entries = await ReadHistoryAsync(null, cancellationToken).ConfigureAwait(false);
+        return entries.Select(h => h.Snapshot).OfType<Memory>().Where(m => m.UserId == userId).ToArray();
+    }
+
+    async Task IMemoryPurgeStore.PurgeAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    {
+        if (_historyCollection is not null)
+        {
+            var keys = new List<string>();
+            foreach (var id in ids)
+                await foreach (var entry in _historyCollection.GetAsync(h => h.MemoryId == id, int.MaxValue, cancellationToken: cancellationToken))
+                    keys.Add(entry.Id);
+            if (keys.Count > 0) await _historyCollection.DeleteAsync(keys, cancellationToken: cancellationToken);
+        }
+        await _collection.DeleteAsync(ids, cancellationToken: cancellationToken);
+        foreach (var id in ids)
+        {
+            _fallbackHistory.TryRemove(id, out _);
+        }
+    }
+
     public async Task DeleteAsync(string id, MemoryHistoryEntry? history = null, CancellationToken cancellationToken = default)
     {
         Guard.NotNullOrWhiteSpace(id);
         cancellationToken.ThrowIfCancellationRequested();
 
         await _collection.DeleteAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        _trackedKeys.TryRemove(id, out _);
 
         if (history is not null)
         {
@@ -331,7 +350,6 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
 
             foreach (var record in records)
             {
-                _trackedKeys.TryRemove(record.Memory.Id, out _);
                 await SaveHistoryAsync(record.History, cancellationToken).ConfigureAwait(false);
             }
 
@@ -350,11 +368,6 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
         var keys = matchingMemories.Select(m => m.Id).ToArray();
         await _collection.DeleteAsync(keys, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        foreach (var key in keys)
-        {
-            _trackedKeys.TryRemove(key, out _);
-        }
-
         return matchingMemories.Count;
     }
 
@@ -367,6 +380,7 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
         {
             var record = VectorDataHistoryRecord.FromEntry(entry);
             await _historyCollection.UpsertAsync(record, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return;
         }
 
         _fallbackHistory.GetOrAdd(entry.MemoryId, static _ => new ConcurrentQueue<MemoryHistoryEntry>()).Enqueue(entry);
@@ -375,28 +389,45 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
     public Task<IReadOnlyList<MemoryHistoryEntry>> GetHistoryAsync(string memoryId, CancellationToken cancellationToken = default)
     {
         Guard.NotNullOrWhiteSpace(memoryId);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        IReadOnlyList<MemoryHistoryEntry> entries = _fallbackHistory.TryGetValue(memoryId, out var queue)
-            ? queue.ToArray()
-            : [];
-
-        return Task.FromResult(entries);
+        return ReadHistoryAsync(memoryId, cancellationToken);
     }
 
-    public Task<IReadOnlyList<MemoryHistoryEntry>> GetAllHistoryAsync(MemoryFilter? filter = null, CancellationToken cancellationToken = default)
+    // A second adapter can purge an entry. A local mirror would resurrect it on rollback.
+    private async Task<IReadOnlyList<MemoryHistoryEntry>> ReadHistoryAsync(string? memoryId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_historyCollection is null)
+        {
+            if (memoryId is null) return _fallbackHistory.Values.SelectMany(q => q).OrderBy(h => h.UpdatedAt).ToArray();
+            return _fallbackHistory.TryGetValue(memoryId, out var queue) ? queue.OrderBy(h => h.UpdatedAt).ToArray() : [];
+        }
 
-        var all = _fallbackHistory.Values.SelectMany(q => q).OrderBy(h => h.UpdatedAt).ToArray();
-        return Task.FromResult<IReadOnlyList<MemoryHistoryEntry>>(all);
+        var entries = new List<MemoryHistoryEntry>();
+        Expression<Func<VectorDataHistoryRecord, bool>> predicate = memoryId is null ? _ => true : h => h.MemoryId == memoryId;
+        await foreach (var record in _historyCollection.GetAsync(predicate, int.MaxValue, cancellationToken: cancellationToken)
+            .WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = record.ToEntry();
+            if ((entry.Snapshot is null && record.SnapshotJson is not null)
+                || (entry.Snapshot is not null && entry.Snapshot.Id != entry.MemoryId))
+                throw new InvalidDataException("Unreadable or mismatched memory history snapshot.");
+            entries.Add(entry);
+        }
+        return entries.OrderBy(h => h.UpdatedAt).ThenBy(h => h.Event).ThenBy(h => h.Id, StringComparer.Ordinal).ToArray();
     }
 
-    public Task<IReadOnlyList<Memory>> GetAllAtAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<MemoryHistoryEntry>> GetAllHistoryAsync(MemoryFilter? filter = null, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var all = _fallbackHistory.Values.SelectMany(queue => queue).ToArray();
-        return Task.FromResult(TemporalMemoryReconstructor.Reconstruct(all, pointInTime, filter));
+        var all = await ReadHistoryAsync(null, cancellationToken).ConfigureAwait(false);
+        return filter is null ? all : all.Where(h => h.Snapshot is not null
+            && MemoryFilterEvaluator.Matches(h.Snapshot, filter, h.UpdatedAt)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<Memory>> GetAllAtAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
+    {
+        var all = await ReadHistoryAsync(null, cancellationToken).ConfigureAwait(false);
+        return TemporalMemoryReconstructor.Reconstruct(all, pointInTime, filter);
     }
 
     public async Task<RollbackResult> RollbackAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
@@ -407,14 +438,11 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
         var deleted = 0;
         var affected = new List<string>();
 
-        foreach (var pair in _fallbackHistory)
+        var history = await ReadHistoryAsync(null, cancellationToken).ConfigureAwait(false);
+        foreach (var group in history.GroupBy(entry => entry.MemoryId, StringComparer.Ordinal))
         {
-            var memoryId = pair.Key;
-            var entriesBefore = pair.Value
-                .Where(e => e.UpdatedAt <= pointInTime)
-                .OrderBy(e => e.UpdatedAt)
-                .ToArray();
-            var targetEntry = entriesBefore.Length == 0 ? null : entriesBefore[entriesBefore.Length - 1];
+            var memoryId = group.Key;
+            var targetEntry = group.LastOrDefault(e => e.UpdatedAt <= pointInTime);
             var target = targetEntry is null || targetEntry.Event == MemoryHistoryEvent.Delete || targetEntry.IsDeleted
                 ? null
                 : targetEntry.Snapshot;
@@ -422,7 +450,7 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
 
             var matches = filter is null || (target is not null
                 ? MemoryFilterEvaluator.Matches(target, filter, pointInTime)
-                : entriesBefore.Length == 0 && current is not null && MemoryFilterEvaluator.Matches(current, filter));
+                : targetEntry is null && current is not null && MemoryFilterEvaluator.Matches(current, filter));
             if (!matches) continue;
 
             if (target is null)
@@ -445,21 +473,15 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
         return new RollbackResult(restored, deleted, affected.ToArray());
     }
 
-    public Task<RollbackResult> RollbackToHistoryAsync(string historyEntryId, CancellationToken cancellationToken = default)
+    public async Task<RollbackResult> RollbackToHistoryAsync(string historyEntryId, CancellationToken cancellationToken = default)
     {
         Guard.NotNullOrWhiteSpace(historyEntryId);
         cancellationToken.ThrowIfCancellationRequested();
 
-        foreach (var pair in _fallbackHistory)
-        {
-            var target = pair.Value.FirstOrDefault(e => e.Id == historyEntryId);
-            if (target is not null)
-            {
-                return RollbackAsync(target.UpdatedAt, cancellationToken: cancellationToken);
-            }
-        }
-
-        return Task.FromResult(new RollbackResult(0, 0, []));
+        var history = await ReadHistoryAsync(null, cancellationToken).ConfigureAwait(false);
+        var target = history.FirstOrDefault(e => e.Id == historyEntryId);
+        return target is null ? new RollbackResult(0, 0, [])
+            : await RollbackAsync(target.UpdatedAt, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ResetAsync(CancellationToken cancellationToken = default)
@@ -471,16 +493,26 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, 
             await _collection.EnsureCollectionDeletedAsync(cancellationToken).ConfigureAwait(false);
             await _collection.EnsureCollectionExistsAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (NotSupportedException)
         {
-            var keys = _trackedKeys.Keys.ToArray();
-            if (keys.Length > 0)
+            var keys = new List<string>();
+            await foreach (var row in _collection.GetAsync(_ => true, int.MaxValue, cancellationToken: cancellationToken))
+                keys.Add(row.Id);
+            if (keys.Count > 0)
             {
                 await _collection.DeleteAsync(keys, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
         }
 
-        _trackedKeys.Clear();
+        if (_historyCollection is not null)
+        {
+            var keys = new List<string>();
+            await foreach (var row in _historyCollection.GetAsync(_ => true, int.MaxValue, cancellationToken: cancellationToken))
+                keys.Add(row.Id);
+            if (keys.Count > 0)
+                await _historyCollection.DeleteAsync(keys, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
         _fallbackHistory.Clear();
     }
 }

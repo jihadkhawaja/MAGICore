@@ -146,6 +146,8 @@ Console.WriteLine();
 Console.WriteLine("[capabilities] Exercising deterministic public API contracts...");
 var capabilities = await CapabilityRunner.RunAsync(!selfTest, CancellationToken.None);
 Console.WriteLine($"  passed: {capabilities.Passed} | failed: {capabilities.Failed} | skipped: {capabilities.Skipped}");
+foreach (var check in capabilities.Checks.Where(check => check.Category == "Agent memory" || check.Status == "FAIL"))
+    Console.WriteLine($"  [{check.Status}] {check.Feature}: {check.Evidence}");
 Console.WriteLine();
 
 var reports = new List<ScenarioReport>();
@@ -160,6 +162,7 @@ foreach (var scenario in selected)
         var accuracy = report.Accuracy is null ? "n/a (retrieval-only)" : $"{report.Accuracy.Value:P0} ({report.Correct}/{report.Judged})";
         var f1 = report.MeanF1 is null ? "" : $" | F1: {report.MeanF1.Value:F2}";
         Console.WriteLine($"  memories: {report.MemoriesStored} | accuracy: {accuracy}{f1} | retrieval hit rate: {report.RetrievalHitRate:P0} | mean retrieved: {report.MeanRetrievedCount:F1} | mean search: {report.MeanSearchLatencyMs:F0} ms");
+        Console.WriteLine($"  complete evidence: {ReportWriter.Fraction(report.CompleteHits, report.EvidenceQuestions)} | stale exposure: {ReportWriter.Fraction(report.StaleExposures, report.StaleQuestions)} | retrieved words: {report.RetrievedWords} | answer and judge tokens: {report.AnswerAndJudgeTokens?.ToString() ?? "n/a"}");
     }
     catch (Exception exception)
     {
@@ -201,4 +204,4 @@ var evaluationReport = new EvaluationReport
 var outputPath = ReportWriter.Write(evaluationReport, configuration.Evaluation.ResultsDirectory);
 Console.WriteLine();
 Console.WriteLine($"Report written to {outputPath}");
-return 0;
+return capabilities.Failed > 0 || reports.Any(report => report.Error is not null) ? 1 : 0;

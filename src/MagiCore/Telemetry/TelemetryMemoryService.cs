@@ -2,7 +2,7 @@ using Microsoft.Extensions.AI;
 
 namespace MagiCore;
 
-public sealed class TelemetryMemoryService : IMemoryService
+public sealed class TelemetryMemoryService : IMemoryService, IMemoryMaintenance
 {
     private readonly IMemoryService inner;
     private readonly IMemoryTelemetry telemetry;
@@ -75,6 +75,12 @@ public sealed class TelemetryMemoryService : IMemoryService
     public Task<Memory> UpdateAsync(string id, string text, IReadOnlyDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default) => UpdateAsync(id, new MemoryUpdate { Text = text, Metadata = metadata }, cancellationToken);
     public Task DeleteAsync(string id, CancellationToken cancellationToken = default) => CaptureAsync("magicore.delete", () => inner.DeleteAsync(id, cancellationToken), cancellationToken: cancellationToken);
     public Task<int> DeleteAllAsync(MemoryFilter? filter = null, CancellationToken cancellationToken = default) => CaptureAsync<int>("magicore.delete_all", () => inner.DeleteAllAsync(filter, cancellationToken), cancellationToken: cancellationToken);
+    public Task<int> ForgetAsync(string id, MemoryFilter filter, CancellationToken cancellationToken = default) =>
+        CaptureAsync("magicore.forget", () => inner.ForgetAsync(id, filter, cancellationToken), cancellationToken: cancellationToken);
+    public Task<int> ForgetEpisodeAsync(string extractedMemoryId, MemoryFilter filter, CancellationToken cancellationToken = default) =>
+        CaptureAsync("magicore.forget_episode", () => inner.ForgetEpisodeAsync(extractedMemoryId, filter, cancellationToken), cancellationToken: cancellationToken);
+    public Task<ObservationResult> ObserveAsync(MemoryFilter filter, ObservationOptions? options = null, CancellationToken cancellationToken = default) =>
+        CaptureAsync("magicore.observe", () => inner.ObserveAsync(filter, options, cancellationToken), cancellationToken: cancellationToken);
     public Task<int> ForgetStaleAsync(TimeSpan retentionWindow, MemoryFilter? filter = null, CancellationToken cancellationToken = default) => CaptureAsync<int>("magicore.forget_stale", () => inner.ForgetStaleAsync(retentionWindow, filter, cancellationToken), new Dictionary<string, object?> { ["retention_window_hours"] = retentionWindow.TotalHours }, cancellationToken);
     public Task<IReadOnlyList<Memory>> ConsolidateAsync(MemoryFilter? filter = null, int maxItems = 10, CancellationToken cancellationToken = default) => CaptureAsync<IReadOnlyList<Memory>>("magicore.consolidate", () => inner.ConsolidateAsync(filter, maxItems, cancellationToken), new Dictionary<string, object?> { ["max_items"] = maxItems }, cancellationToken);
     public Task<IReadOnlyList<MemoryHistoryEntry>> GetHistoryAsync(string id, CancellationToken cancellationToken = default) => CaptureAsync<IReadOnlyList<MemoryHistoryEntry>>("magicore.history", () => inner.GetHistoryAsync(id, cancellationToken), cancellationToken: cancellationToken);

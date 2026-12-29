@@ -57,6 +57,14 @@ internal static class EvaluationDataset
         if (questions.Select(question => question.Id).Distinct(StringComparer.Ordinal).Count() != questions.Count) throw new InvalidDataException("Evaluation question IDs must be unique.");
         if (questions.Any(question => !conversationIds.Contains(question.ConversationId, StringComparer.Ordinal))) throw new InvalidDataException("Every evaluation question must reference an existing conversation.");
         if (questions.Any(question => string.IsNullOrWhiteSpace(question.Category))) throw new InvalidDataException("Every evaluation question must specify a category.");
+        foreach (var question in questions)
+        {
+            if (question.Evidence is null || question.Evidence.Any(string.IsNullOrWhiteSpace)
+                || question.EvidenceGroups is null || question.EvidenceGroups.Any(group =>
+                    group is null || group.Count == 0 || group.Any(string.IsNullOrWhiteSpace))
+                || question.StaleEvidence is null || question.StaleEvidence.Any(string.IsNullOrWhiteSpace))
+                throw new InvalidDataException($"Question '{question.Id}' has empty or invalid evidence annotations.");
+        }
     }
 
     private sealed class DatasetFile
@@ -92,4 +100,6 @@ internal sealed record EvalQuestion(
     IReadOnlyList<string> Evidence)
 {
     internal bool IsAdversarial => Category == EvaluationDataset.CategoryAdversarial;
+    public IReadOnlyList<IReadOnlyList<string>> EvidenceGroups { get; init; } = [];
+    public IReadOnlyList<string> StaleEvidence { get; init; } = [];
 }

@@ -18,7 +18,7 @@ internal static class MemoryFilterEvaluator
             (filter.Metadata is null || MatchesExpression(memory.Metadata, filter.Metadata));
     }
 
-    private static bool MatchesExpression(IReadOnlyDictionary<string, string> metadata, FilterExpression expression) => expression switch
+    internal static bool MatchesExpression(IReadOnlyDictionary<string, string> metadata, FilterExpression expression) => expression switch
     {
         MetadataFilter condition => MatchesCondition(metadata, condition),
         FilterGroup { Logic: FilterLogic.And } group => group.Filters.All(item => MatchesExpression(metadata, item)),

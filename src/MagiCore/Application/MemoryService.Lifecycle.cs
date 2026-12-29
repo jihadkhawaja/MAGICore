@@ -1,10 +1,12 @@
-using System.Globalization;
-
 namespace MagiCore;
 
 public sealed partial class MemoryService : IMemoryService
 {
-    public Task<Memory?> GetAsync(string id, CancellationToken cancellationToken = default) => store.GetAsync(id, cancellationToken);
+    public async Task<Memory?> GetAsync(string id, CancellationToken cancellationToken = default)
+    {
+        var memory = await store.GetAsync(id, cancellationToken);
+        return memory is not null && await new SourceValidation(this, null, cancellationToken).IsValidAsync(memory) ? memory : null;
+    }
 
     public Task<IReadOnlyList<MemoryHistoryEntry>> GetHistoryAsync(string id, CancellationToken cancellationToken = default)
     {
@@ -15,14 +17,26 @@ public sealed partial class MemoryService : IMemoryService
     public async Task<IReadOnlyList<Memory>> GetAllAsync(MemoryFilter? filter = null, CancellationToken cancellationToken = default)
     {
         var result = new List<Memory>();
-        await foreach (var memory in store.GetAllAsync(filter, cancellationToken)) result.Add(memory);
+        var validation = new SourceValidation(this, filter, cancellationToken);
+        await foreach (var memory in store.GetAllAsync(filter, cancellationToken))
+            if (await validation.IsValidAsync(memory)) result.Add(memory);
         return result;
     }
 
-    public Task<IReadOnlyList<Memory>> GetAllAtAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default) =>
-        store is ITemporalMemoryStore temporalStore
-            ? temporalStore.GetAllAtAsync(pointInTime, filter, cancellationToken)
-            : throw new NotSupportedException($"The configured memory store '{store.GetType().Name}' does not support point-in-time reads.");
+    public async Task<IReadOnlyList<Memory>> GetAllAtAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
+    {
+        if (store is not ITemporalMemoryStore temporalStore)
+            throw new NotSupportedException($"The configured memory store '{store.GetType().Name}' does not support point-in-time reads.");
+        var records = await temporalStore.GetAllAtAsync(pointInTime, filter, cancellationToken);
+        if (!records.Any(m => m.Metadata.ContainsKey(MemoryProvenance.Key))) return records;
+        var scope = new MemoryFilter(filter?.UserId, filter?.AgentId, filter?.RunId, filter?.Scope);
+        var snapshot = await temporalStore.GetAllAtAsync(pointInTime, scope, cancellationToken);
+        var validation = new SourceValidation(this, filter, cancellationToken, pointInTime, snapshot.ToDictionary(m => m.Id));
+        var visible = new List<Memory>();
+        foreach (var memory in records)
+            if (await validation.IsValidAsync(memory)) visible.Add(memory);
+        return visible;
+    }
 
     public async Task<MemoryPage> GetPageAsync(MemoryPageOptions pageOptions, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
     {
@@ -44,53 +58,6 @@ public sealed partial class MemoryService : IMemoryService
         return stale.Length;
     }
 
-    public async Task<IReadOnlyList<Memory>> ConsolidateAsync(MemoryFilter? filter = null, int maxItems = 10, CancellationToken cancellationToken = default)
-    {
-        if (maxItems < 0) throw new ArgumentOutOfRangeException(nameof(maxItems));
-        var memories = (await GetAllAsync(filter, cancellationToken))
-            .OrderByDescending(memory => memory.UpdatedAt)
-            .Take(maxItems)
-            .ToArray();
-        if (memories.Length == 0) return [];
-
-        var summaryText = string.Join(" ", memories.Select(memory => memory.Text).Where(text => !string.IsNullOrWhiteSpace(text)));
-        if (string.IsNullOrWhiteSpace(summaryText)) return [];
-
-        // Decoupled anti-drift verification (SSGM)
-        if (consolidationVerifier is not null)
-        {
-            var verification = await consolidationVerifier.VerifyAsync(memories, summaryText, cancellationToken);
-            if (!verification.IsValid)
-            {
-                return [];
-            }
-        }
-
-        var scope = filter?.Scope ?? MemoryScope.User;
-        var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["summary_source_count"] = memories.Length.ToString(CultureInfo.InvariantCulture),
-            ["summary_window_start"] = memories.Min(memory => memory.CreatedAt).ToString("O"),
-            ["summary_window_end"] = memories.Max(memory => memory.UpdatedAt).ToString("O"),
-            ["summary_generated_at"] = DateTimeOffset.UtcNow.ToString("O")
-        };
-
-        var result = await SaveInputsAsync(
-            [new MemoryInput(summaryText, scope, metadata, Behavior: MemoryBehavior.Normal, MemoryType: "consolidated_memory")],
-            new MemoryAddOptions
-            {
-                UserId = filter?.UserId ?? "default_user",
-                AgentId = filter?.AgentId,
-                RunId = filter?.RunId,
-                Scope = scope,
-                Metadata = metadata,
-                Infer = false,
-                MemoryType = "consolidated_memory"
-            },
-            cancellationToken);
-        return result.Memories;
-    }
-
     public async Task<RollbackResult> RollbackAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
     {
         var result = await store.RollbackAsync(pointInTime, filter, cancellationToken);
@@ -103,6 +70,7 @@ public sealed partial class MemoryService : IMemoryService
         {
             indexLock.Release();
         }
+        await RebuildLinksAsync(result, cancellationToken);
         return result;
     }
 
@@ -119,6 +87,7 @@ public sealed partial class MemoryService : IMemoryService
         {
             indexLock.Release();
         }
+        await RebuildLinksAsync(result, cancellationToken);
         return result;
     }
 
@@ -129,33 +98,6 @@ public sealed partial class MemoryService : IMemoryService
         return record;
     }
 
-    public async Task<IReadOnlyList<Memory>> ExtractOnDemandAsync(string queryOrTask, MemoryFilter? filter = null, CancellationToken cancellationToken = default)
-    {
-        Guard.NotNullOrWhiteSpace(queryOrTask);
-        var matchingTrajectories = new List<TrajectoryRecord>();
-        await foreach (var trajectory in trajectoryStore.GetTrajectoriesAsync(filter, cancellationToken))
-        {
-            matchingTrajectories.Add(trajectory);
-        }
-
-        if (matchingTrajectories.Count == 0) return [];
-
-        var allMessages = matchingTrajectories.SelectMany(t => t.Messages).ToArray();
-        var addOptions = new MemoryAddOptions
-        {
-            UserId = filter?.UserId ?? "default_user",
-            AgentId = filter?.AgentId,
-            RunId = filter?.RunId,
-            Scope = filter?.Scope ?? MemoryScope.User,
-            Prompt = queryOrTask,
-            Infer = true
-        };
-
-        var extracted = await extractor.ExtractAsync(allMessages, addOptions, cancellationToken);
-        var addResult = await SaveInputsAsync(extracted, addOptions, cancellationToken);
-        return addResult.Memories;
-    }
-
     public async Task<Memory> UpdateAsync(string id, MemoryUpdate update, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(update);
@@ -164,6 +106,9 @@ public sealed partial class MemoryService : IMemoryService
             ? await reader.GetWithEmbeddingAsync(id, cancellationToken)
             : (await store.GetAsync(id, cancellationToken), null);
         if (existing is null) throw new KeyNotFoundException($"Memory '{id}' was not found.");
+        if (update.Metadata?.ContainsKey(MemoryProvenance.Key) == true
+            && (!existing.Metadata.TryGetValue(MemoryProvenance.Key, out var original) || update.Metadata[MemoryProvenance.Key] != original))
+            throw new ArgumentException("Provenance is managed by the service.", nameof(update));
         var updatedMetadata = CreateUpdatedMetadata(existing, update);
         var updated = existing with
         {
@@ -174,7 +119,7 @@ public sealed partial class MemoryService : IMemoryService
             UpdatedAt = DateTimeOffset.UtcNow
         };
         var updatedVector = storedVector ?? await embeddings.GenerateVectorCoreAsync(updated.Text, cancellationToken);
-        var enrichment = update.Text is null ? null : await PrepareEnrichmentAsync(updated.Text, cancellationToken);
+        var enrichment = update.Text is null || !IsSearchable(updated, null) ? null : await PrepareEnrichmentAsync(updated.Text, cancellationToken);
         var history = CreateHistoryEntry(updated, MemoryHistoryEvent.Update, existing.Text, updated.Text, embedding: updatedVector);
 
         await store.SaveBatchAsync([new MemoryWriteRecord(updated, updatedVector, history!)], cancellationToken);
@@ -208,7 +153,8 @@ public sealed partial class MemoryService : IMemoryService
 
     public async Task<int> DeleteAllAsync(MemoryFilter? filter = null, CancellationToken cancellationToken = default)
     {
-        var memories = await GetAllAsync(filter, cancellationToken);
+        var memories = new List<Memory>();
+        await foreach (var item in store.GetAllAsync(filter, cancellationToken)) memories.Add(item);
         foreach (var memory in memories) await RemoveEnrichmentAsync(memory.Id, cancellationToken);
 
         var records = memories.Select(memory => new MemoryDeleteRecord(memory, CreateHistoryEntry(memory, MemoryHistoryEvent.Delete, memory.Text, null, DateTimeOffset.UtcNow, true)!)).ToArray();
@@ -231,6 +177,13 @@ public sealed partial class MemoryService : IMemoryService
     private static IReadOnlyDictionary<string, string> CreateUpdatedMetadata(Memory existing, MemoryUpdate update)
     {
         var metadata = (update.Metadata ?? existing.Metadata).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        if (existing.Metadata.ContainsKey(MemoryProvenance.Key))
+        {
+            // Keep derived attributes bound to the source selection, even on metadata replacement.
+            if (metadata.Any(pair => !existing.Metadata.TryGetValue(pair.Key, out var value) || value != pair.Value))
+                throw new ArgumentException("Change the source metadata and regenerate the derived record.", nameof(update));
+            foreach (var pair in existing.Metadata) metadata[pair.Key] = pair.Value;
+        }
         if (update.UpdateReferenceTime)
         {
             if (update.ReferenceTime.HasValue) AddReferenceTime(metadata, update.ReferenceTime);
@@ -241,7 +194,7 @@ public sealed partial class MemoryService : IMemoryService
         {
             metadata[TemporalMemoryMetadata.ReferenceTimeKey] = referenceTime;
         }
-        return metadata;
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(metadata);
     }
 
     private static MemoryHistoryEntry? CreateHistoryEntry(Memory memory, MemoryHistoryEvent eventType, string? oldMemory, string? newMemory, DateTimeOffset? updatedAt = null, bool isDeleted = false, IReadOnlyList<float>? embedding = null)

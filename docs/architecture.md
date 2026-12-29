@@ -55,6 +55,10 @@ No store-specific geospatial contract or schema is required, so in-memory, Qdran
 
 ## Consistency boundaries
 
+The [long-term memory service](long-term-memory.md) records immediate dependencies in versioned metadata. Validation happens on reads against current or historical revisions. Derived records inherit the exact identity, scope and behavior of their sources. The optional `IMemoryMaintenance` interface keeps existing service implementations compatible. `IMemoryPurgeStore` and `ITrajectoryPurgeStore` separate permanent removal from the reversible lifecycle. Hosts must coordinate concurrent writers and verify completion across stores.
+
+[Adaptive search](adaptive-search.md) combines independently selected candidates in Application. [Agent learning](agent-learning.md) uses typed records on top of existing service methods. The host supplies outcomes, usage and cues, and retains authority over actions.
+
 `IMemoryStore.SaveBatchAsync` receives each memory together with its history
 entry, while delete operations receive the corresponding history records. This
 lets a store preserve its own consistency boundary for memory and audit data.

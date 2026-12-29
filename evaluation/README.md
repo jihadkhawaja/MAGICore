@@ -11,7 +11,7 @@ Each quality scenario gets an isolated in-memory `VectorDataMemoryStore` collect
 flowchart TD
     subgraph L1["Layer 1: Feature Capability Verification (Deterministic)"]
         direction LR
-        C1[26 Feature Area Checks<br/>CRUD, Event Time, Rollback, Graph, Multimodal] --> C2[In-Memory VectorStore & Doubles] --> C3[Deterministic Pass/Fail/Skip Verification]
+        C1[30 Feature Area Checks<br/>CRUD, Event Time, Rollback, Graph, Agent Memory] --> C2[In-Memory VectorStore & Doubles] --> C3[Deterministic Pass/Fail/Skip Verification]
     end
 
     subgraph L2["Layer 2: Longitudinal Quality Matrix (Model-Judged)"]
@@ -51,6 +51,26 @@ Metrics per quality scenario:
 - **Memories stored**, **mean search latency**, and **ingest time**.
 - **Wilson 95% intervals** for accuracy and retrieval hit rate.
 
+### Evidence quality and cost
+
+The existing hit rate counts a match on any `evidence` phrase. **Complete evidence** requires every phrase across the retrieved memories. A question can supply `evidenceGroups` to define alternatives for that second metric. Each group must match at least one phrase. **Stale exposure** counts a question when the returned text includes any `staleEvidence` phrase, even alongside the correction. These checks use case-insensitive substrings and can miss paraphrases or flag a historical mention.
+
+```json
+{
+  "evidence": ["April 21", "West Europe"],
+  "evidenceGroups": [["April 21", "21 April"], ["West Europe"]],
+  "staleEvidence": ["still scheduled for April 14"]
+}
+```
+
+Complete evidence excludes adversarial and unannotated questions. Stale exposure uses only questions with stale annotations. The bundled longitudinal dataset has 32 questions eligible for complete evidence and two for stale exposure. JSON reports include each question's scores. Use the same dataset, top K and scenario when comparing runs.
+
+Retrieved words count whitespace-separated words across returned memories. Token totals sum provider-reported usage across all answer and judge calls and exclude ingestion, embeddings and reranking. The total is unavailable when any usage count is missing or in retrieval-only mode.
+
+### Local agent checks
+
+Four deterministic checks cover evidence scoring, simulated export completion across runs, selective forgetting after replay and event-time recall with 0, 60 and 256 distractors. The export simulation uses a fixed tool rule and logs three new outcomes after one success and one failure. The forgetting check also verifies history removal and survival of an unrelated control. Each search size reports three probes and median latency. The suite checks correctness only, since timings vary by machine. Capability failures and scenario exceptions make the harness return a nonzero exit code.
+
 The capability suite covers CRUD, raw and conversation ingestion, batching, deduplication, identity scopes, nested metadata filters, paging, bulk deletion, hybrid and batch search, score explanations, expiration, retention, event-time retrieval, point-in-time reads, rollback, consolidation verification, behavior retrieval policy, conflict actions, procedural memory, entity and graph lifecycle, admission gates, deferred trajectory extraction, image memory, and reset semantics.
 
 Provider-specific integrations that cannot be validated without credentials, local models, external processes, or databases are reported as **SKIP** with a reason. A skip is not treated as a pass.
@@ -69,6 +89,7 @@ Provider-specific integrations that cannot be validated without credentials, loc
 | `conflict-resolution` | Adds structured ADD/UPDATE/DELETE/NONE decisions |
 | `no-dedup` | Disables deduplication |
 | `infer-off` | Stores raw messages without LLM extraction |
+| `adaptive` | Opt-in adaptive candidate fusion on raw messages without graph traversal. Compare with `infer-off`. |
 | `strict-threshold` | Raises the search threshold to 0.3 |
 | `event-time` | Opt-in session-dated ingestion and confidence-gated temporal filtering; use with `evaldataset.temporal.json` |
 | `behavior-dreaming` | Dreaming behavior |
@@ -95,6 +116,9 @@ Add the API key to `evalconfig.local.yaml`, which is ignored by Git. The judge d
 ```powershell
 # Deterministic feature checks plus retrieval-only quality check
 dotnet run --project .\evaluation\MagiCore.Evaluation\MagiCore.Evaluation.csproj -- --self-test
+
+# Compare ordinary and adaptive retrieval on the same raw messages
+dotnet run --project .\evaluation\MagiCore.Evaluation -c Release -- --self-test --scenario infer-off,adaptive
 
 # Full capability and model-judged quality matrix
 dotnet run --project .\evaluation\MagiCore.Evaluation\MagiCore.Evaluation.csproj

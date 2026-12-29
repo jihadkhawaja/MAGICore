@@ -30,6 +30,11 @@ internal sealed record QuestionResult
     public double? F1 { get; init; }
     public double? Bleu1 { get; init; }
     public bool RetrievalHit { get; init; }
+    public bool? CompleteEvidence { get; init; }
+    public bool? StaleExposure { get; init; }
+    public int RetrievedWords { get; init; }
+    public long? AnswerTokens { get; init; }
+    public long? JudgeTokens { get; init; }
     public int RetrievedCount { get; init; }
     public double SearchLatencyMs { get; init; }
     public IReadOnlyList<string> RetrievedMemories { get; init; } = [];
@@ -70,6 +75,14 @@ internal sealed record ScenarioReport
     public double? RetrievalHitRateLower95 { get; init; }
     public double? RetrievalHitRateUpper95 { get; init; }
     public double MeanRetrievedCount { get; init; }
+    public int EvidenceQuestions => Results.Count(result => result.CompleteEvidence.HasValue);
+    public int CompleteHits => Results.Count(result => result.CompleteEvidence == true);
+    public int StaleQuestions => Results.Count(result => result.StaleExposure.HasValue);
+    public int StaleExposures => Results.Count(result => result.StaleExposure == true);
+    public int RetrievedWords => Results.Sum(result => result.RetrievedWords);
+    public long? AnswerAndJudgeTokens => Results.Count > 0 && Results.All(result => result.AnswerTokens.HasValue && result.JudgeTokens.HasValue)
+        ? Results.Sum(result => result.AnswerTokens + result.JudgeTokens)
+        : null;
     public double MeanSearchLatencyMs { get; init; }
     public IReadOnlyList<CategoryMetrics> Categories { get; init; } = [];
     public IReadOnlyList<QuestionResult> Results { get; init; } = [];

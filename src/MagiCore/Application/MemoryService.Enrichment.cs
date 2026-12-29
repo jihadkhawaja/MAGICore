@@ -2,8 +2,23 @@ namespace MagiCore;
 
 public sealed partial class MemoryService : IMemoryService
 {
-    public Task<IReadOnlyList<MemoryRelation>> GetRelationsAsync(string? query = null, CancellationToken cancellationToken = default) =>
-        graphStore?.GetRelationsAsync(query, cancellationToken) ?? Task.FromResult<IReadOnlyList<MemoryRelation>>([]);
+    public async Task<IReadOnlyList<MemoryRelation>> GetRelationsAsync(string? query = null, CancellationToken cancellationToken = default)
+    {
+        if (graphStore is null) return [];
+        var result = new List<MemoryRelation>();
+        var seen = new Dictionary<string, bool>();
+        foreach (var relation in await graphStore.GetRelationsAsync(query, cancellationToken))
+        {
+            if (!seen.TryGetValue(relation.MemoryId, out var visible))
+            {
+                var memory = await GetAsync(relation.MemoryId, cancellationToken);
+                seen[relation.MemoryId] = visible = memory is not null && !(memory.ExpiresAt <= DateTimeOffset.UtcNow)
+                    && IsSearchable(memory, null);
+            }
+            if (visible) result.Add(relation);
+        }
+        return result;
+    }
 
     private async Task<MemoryEnrichment> PrepareEnrichmentAsync(string text, CancellationToken cancellationToken)
     {

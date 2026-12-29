@@ -3,7 +3,7 @@
 MagiCore ships with a comprehensive evaluation suite in [evaluation/](../evaluation/README.md) that measures both deterministic API feature capabilities and memory-quality performance across realistic multi-session workloads.
 
 The suite evaluates memory across two complementary layers:
-1. **Feature Capability Verification**: 26 comprehensive checks exercising core CRUD, conversation ingestion, batching, deduplication, identity scopes, compound metadata expressions, paging, expiration, event-time retrieval, point-in-time reads, rollback, consolidation verification, memory behavior policies, conflict decisions, procedural memory, entity linking, graph memory lifecycle, admission gates, deferred trajectory extraction, multimodal image memory, and reset semantics.
+1. **Feature capability verification** covers 30 checks. The archived 26 checks exercise core memory operations and providers. Four additional checks cover evidence scoring, cross-run task completion, forgetting after trajectory replay and dated recall as the corpus grows.
 2. **Longitudinal Memory Benchmark**: An ingest → search → answer → judge quality pipeline following the LOCOMO benchmark methodology over a self-contained real-world corpus.
 
 ## Method
@@ -12,7 +12,7 @@ The suite evaluates memory across two complementary layers:
 flowchart TD
     subgraph L1["Layer 1: Feature Capability Verification (Deterministic)"]
         direction LR
-        C1[26 Feature Area Checks<br/>CRUD, Event Time, Rollback, Graph, Multimodal] --> C2[In-Memory VectorStore & Doubles] --> C3[Deterministic Pass/Fail/Skip Verification]
+        C1[30 Feature Area Checks<br/>CRUD, Event Time, Rollback, Graph, Multimodal] --> C2[In-Memory VectorStore & Doubles] --> C3[Deterministic Pass/Fail/Skip Verification]
     end
 
     subgraph L2["Layer 2: Longitudinal Quality Matrix (Model-Judged)"]
@@ -41,6 +41,8 @@ The benchmark corpus ([`evaldataset.realworld.json`](../evaluation/MagiCore.Eval
 
 ## Scenario matrix
 
+Current reports include complete evidence, stale phrase exposure, retrieved word counts and provider-reported answer and judge tokens. A single phrase can satisfy the legacy hit metric. Complete evidence requires a match in every required group, with alternatives allowed inside each group. Phrase matches do not establish answer correctness. The published live results below predate these additions. See the [evaluation guide](../evaluation/README.md) to run a local comparison.
+
 | Scenario | What it varies |
 | --- | --- |
 | `baseline` | Default pipeline: LLM extraction, hybrid search, dedup on |
@@ -51,6 +53,7 @@ The benchmark corpus ([`evaldataset.realworld.json`](../evaluation/MagiCore.Eval
 | `conflict-resolution` | Adds `LlmMemoryConflictResolver` (ADD/UPDATE/DELETE/NONE decisions) |
 | `no-dedup` | Deduplication off |
 | `infer-off` | Raw message storage (Infer = false), no LLM extraction |
+| `adaptive` | Opt-in comparison using the same raw messages with adaptive retrieval and no graph provider |
 | `strict-threshold` | Search threshold raised to 0.3 |
 | `event-time` | Opt-in session-dated ingestion and confidence-gated date/year filtering on the dedicated temporal dataset |
 | `behavior-dreaming` | Dreaming memory behavior (thematic consolidation) |

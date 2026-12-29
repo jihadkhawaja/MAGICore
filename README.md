@@ -183,6 +183,7 @@ Each sample is runnable and focused on one deployment path. Start with [Getting 
 ## Operator manual
 
 - **Guides**: [Documentation Home](docs/README.md) | [Getting Started](docs/getting-started.md) | [Providers & Persistence](docs/providers-and-persistence.md)
+- [Long-term memory and forgetting](docs/long-term-memory.md) · [Adaptive search](docs/adaptive-search.md) · [Agent learning](docs/agent-learning.md)
 - **Reference**: [API Reference](docs/api-reference.md)
 - **Benchmarking**: [Evaluation Harness & Metrics](docs/evaluation.md)
 - **Architecture**: [Architecture Overview](docs/architecture.md) | [Contribution Guidelines](CONTRIBUTING.md)
