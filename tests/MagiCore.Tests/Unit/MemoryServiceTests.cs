@@ -91,6 +91,8 @@ public sealed class MemoryServiceTests
         var updated = await service.UpdateAsync(id, "new preference");
         Assert.Equal("new preference", updated.Text);
         Assert.NotEqual(added.Memories[0].Hash, updated.Hash);
+        var matches = await service.SearchAsync("new preference", new MemorySearchOptions { Hybrid = false, Threshold = 0.99 });
+        Assert.Equal(id, Assert.Single(matches).Memory.Id);
 
         await service.DeleteAsync(id);
         Assert.Null(await service.GetAsync(id));

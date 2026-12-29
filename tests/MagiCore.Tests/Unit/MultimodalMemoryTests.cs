@@ -140,6 +140,64 @@ public sealed class MultimodalMemoryTests
         Assert.NotEmpty(syncSearch);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageSearch_ExpirationOnlyUpdatePreservesExactMatchAfterReopening(bool useVectorData)
+    {
+        var store = CreateImageStore(useVectorData);
+        var (image, saved) = await SaveSearchableImageAsync(CreateImageService(store));
+        var service = CreateImageService(store);
+        var expiresAt = saved.UpdatedAt.AddDays(1);
+
+        await service.UpdateAsync(saved.Id, new MemoryUpdate { UpdateExpiration = true, ExpiresAt = expiresAt });
+
+        var match = await AssertExactImageMatchAsync(service, image, saved.Id);
+        Assert.Equal(expiresAt, match.ExpiresAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImageSearch_RollbackAfterDeleteRestoresExactMatch(bool useVectorData)
+    {
+        var service = CreateImageService(CreateImageStore(useVectorData));
+        var (image, saved) = await SaveSearchableImageAsync(service);
+        // The delete must fall strictly after the snapshot on coarse system clocks.
+        while (DateTimeOffset.UtcNow <= saved.UpdatedAt) await Task.Delay(1);
+        await service.DeleteAsync(saved.Id);
+        Assert.Empty(await service.SearchAsync(image));
+
+        var rollback = await service.RollbackAsync(saved.UpdatedAt);
+
+        Assert.Equal(1, rollback.RestoredCount);
+        await AssertExactImageMatchAsync(service, image, saved.Id);
+    }
+
+    private static IMemoryStore CreateImageStore(bool useVectorData) => useVectorData
+        ? VectorDataMemoryStore.CreateInMemory(new VectorDataMemoryStoreOptions { VectorDimensions = 64 })
+        : new InMemoryStore();
+
+    private static MemoryService CreateImageService(IMemoryStore store) =>
+        new(store, embeddings: new LocalEmbeddingGenerator(64), imageEmbeddings: new LocalImageEmbeddingGenerator(64));
+
+    private static async Task<(DataContent Image, Memory Saved)> SaveSearchableImageAsync(MemoryService service)
+    {
+        var image = new DataContent(new byte[] { 10, 20, 30, 40, 50 }, "image/png");
+        var saved = Assert.Single((await service.AddAsync(image,
+            new MemoryAddOptions { Infer = false, Prompt = "Lunch receipt" })).Memories);
+        await AssertExactImageMatchAsync(service, image, saved.Id);
+        return (image, saved);
+    }
+
+    private static async Task<Memory> AssertExactImageMatchAsync(MemoryService service, DataContent image, string id)
+    {
+        var match = Assert.Single(await service.SearchAsync(image, new MemorySearchOptions { Threshold = 0.99 }));
+        Assert.Equal(id, match.Memory.Id);
+        Assert.True(match.Score > 0.99);
+        return match.Memory;
+    }
+
     private sealed class MockMultimodalChatClient : IChatClient
     {
         private readonly Func<IEnumerable<ChatMessage>, Task<ChatResponse>> handler;

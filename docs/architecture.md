@@ -31,11 +31,11 @@ Dependencies point toward contracts and domain models. Contracts never depend on
 | `Infrastructure/InMemory` | Ephemeral store adapters used by the default service and tests. |
 | `Infrastructure/Extraction` | Deterministic built-in extraction implementations. |
 | `Infrastructure/Embeddings` | Deterministic local embedding implementations. |
-| `Infrastructure/Postgres`, `Qdrant`, and `Sqlite` | Built-in persistence adapters for those storage engines. |
+| `Infrastructure/Qdrant` | Built-in `QdrantMemoryStore` adapter for the Qdrant HTTP API. |
+| `Infrastructure/VectorData` | `VectorDataMemoryStore` adapts application-supplied `Microsoft.Extensions.VectorData` providers, including PostgreSQL and SQLite. |
 | `Intelligence` | Provider-neutral LLM extraction, conflict resolution, procedural memory, graph extraction, and reranking policies. |
 | `Telemetry` | Telemetry decorators and collectors. |
 | `Facades` | Alternative API façades, including the synchronous wrapper. |
-| `Infrastructure/VectorData` | Standard `Microsoft.Extensions.VectorData` persistence provider for any MEVD vector database. |
 
 All public types remain in `namespace MagiCore`. Folder names are architectural boundaries, not namespace segments.
 
@@ -73,9 +73,9 @@ aggregate store instead of relying on distributed transactions.
 
 1. Add provider-neutral data to `Domain` and provider-neutral behavior contracts to `Contracts`.
 2. Keep orchestration in `Application`; application code may depend on contracts but not concrete adapters.
-3. Put HTTP and vendor SDK code under core `Infrastructure`; put database adapters in their dedicated provider projects.
+3. Put built-in adapters and their HTTP or vendor SDK code under `Infrastructure`. For databases with a compatible VectorData connector, pass the connector to `VectorDataMemoryStore` at application startup. See the [PostgreSQL](../samples/VectorDataPostgres/Program.cs) and [SQLite](../samples/VectorDataSqlite/Program.cs) samples.
 4. Put model-driven memory policies under `Intelligence` when they depend only on provider-neutral contracts.
 5. Put protocol concerns under `Transports` and cross-cutting decorators under their dedicated folder.
 6. Preserve the public `MagiCore` namespace unless a planned major version explicitly introduces namespace migration.
 
-Vector database integrations are standardized via `Microsoft.Extensions.VectorData.Abstractions` inside core `MagiCore`. MCP hosting is kept in `samples/McpServer` and uses the official `ModelContextProtocol` SDK, leaving the core package independent of protocol hosting dependencies.
+The core package references `Microsoft.Extensions.VectorData.Abstractions`. Applications choose and install the connector packages for their databases. MCP hosting is kept in `samples/McpServer` and uses the official `ModelContextProtocol` SDK, leaving the core package independent of protocol hosting dependencies.

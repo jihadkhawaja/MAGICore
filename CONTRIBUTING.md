@@ -16,6 +16,7 @@ For security vulnerabilities, follow the private reporting process in the reposi
 - .NET 10 SDK
 - .NET 8 and .NET 9 runtimes to execute the complete target-framework test matrix
 - Git
+- For the full suite, a running Docker-compatible container runtime with the `qdrant/qdrant:v1.15.4` image cached or available to pull. Testcontainers starts Qdrant automatically.
 
 The default in-memory service and unit tests do not require an external vector database or model provider.
 
@@ -37,7 +38,7 @@ Use a descriptive branch name such as `fix/expiration-filter` or `docs/getting-s
 
 ## Build and test
 
-Run the same checks used by the package publishing workflow:
+With Docker running, build and run both test projects.
 
 ```powershell
 dotnet build .\MagiCore.slnx
@@ -45,13 +46,26 @@ dotnet test .\tests\MagiCore.Tests\MagiCore.Tests.csproj
 dotnet test .\tests\MagiCore.NetStandard.Tests\MagiCore.NetStandard.Tests.csproj
 ```
 
-For a release-style local check, use the `Release` configuration:
+The package publishing workflow uses the `Release` configuration.
 
 ```powershell
 dotnet build .\MagiCore.slnx --configuration Release
 dotnet test .\tests\MagiCore.Tests\MagiCore.Tests.csproj --configuration Release
 dotnet test .\tests\MagiCore.NetStandard.Tests\MagiCore.NetStandard.Tests.csproj --configuration Release
 ```
+
+### Testing without Docker
+
+After restoring the solution, run these commands from the repository root.
+The filter skips the Qdrant container test and the opt-in live OpenAI chat and
+embedding test. The .NET Standard compatibility suite still runs in full.
+
+```powershell
+dotnet test tests/MagiCore.Tests/MagiCore.Tests.csproj -c Release --no-restore --filter "FullyQualifiedName!~QdrantMemoryStoreIntegrationTests&FullyQualifiedName!~LocalConfigurationCallsOpenAiChatAndEmbeddings"
+dotnet test tests/MagiCore.NetStandard.Tests/MagiCore.NetStandard.Tests.csproj -c Release --no-restore
+```
+
+### Test guidelines
 
 When adding or changing behavior, add or update an xUnit test in `tests/MagiCore.Tests`. Prefer tests that exercise the public service or contract involved in the change. Keep tests deterministic and avoid requiring network access or external services unless the scenario specifically covers an integration boundary.
 

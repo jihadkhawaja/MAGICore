@@ -66,6 +66,46 @@ public sealed class RoboticsMemoryTests
         Assert.Equal(SpatialBeliefState.Observed, Assert.Single(await memory.RecallObjectsAsync(Query())).State);
     }
 
+    [Theory]
+    [InlineData("a", false)]
+    [InlineData("a", true)]
+    [InlineData("d", false)]
+    [InlineData("d", true)]
+    public async Task Recall_SimultaneousConflictIsIndependentOfSensorNameAndArrivalOrder(string middleSource, bool reverse)
+    {
+        var memory = new MemoryService();
+        // Both outer readings agree with the middle one, but disagree with each other.
+        var observations = new[]
+        {
+            Observe("left", -0.6, CapturedAt) with { SourceId = "b" },
+            Observe("right", 0.6, CapturedAt) with { SourceId = "c" },
+            Observe("middle", 0, CapturedAt) with { SourceId = middleSource }
+        };
+        if (reverse) Array.Reverse(observations);
+        foreach (var observation in observations)
+            await memory.RememberObjectAsync(observation, Scope);
+
+        var belief = Assert.Single(await memory.RecallObjectsAsync(Query()));
+        Assert.Equal(SpatialBeliefState.Conflicted, belief.State);
+        Assert.True(belief.NeedsObservation);
+
+        await memory.RememberObjectAsync(Observe("resolved", 0, CapturedAt.AddSeconds(30)), Scope);
+        Assert.Equal(SpatialBeliefState.Observed, Assert.Single(await memory.RecallObjectsAsync(Query())).State);
+    }
+
+    [Fact]
+    public async Task Recall_ThreeConsistentSimultaneousReadingsRemainObserved()
+    {
+        var memory = new MemoryService();
+        await memory.RememberObjectAsync(Observe("left", -0.3, CapturedAt) with { SourceId = "b" }, Scope);
+        await memory.RememberObjectAsync(Observe("right", 0.3, CapturedAt) with { SourceId = "c" }, Scope);
+        await memory.RememberObjectAsync(Observe("middle", 0, CapturedAt) with { SourceId = "a" }, Scope);
+
+        var belief = Assert.Single(await memory.RecallObjectsAsync(Query()));
+        Assert.Equal(SpatialBeliefState.Observed, belief.State);
+        Assert.False(belief.NeedsObservation);
+    }
+
     [Fact]
     public async Task Recall_RejectsConflictingReuseOfAnImmutableEventId()
     {

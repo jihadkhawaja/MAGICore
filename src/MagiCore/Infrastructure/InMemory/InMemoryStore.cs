@@ -3,7 +3,7 @@ using System.Numerics.Tensors;
 
 namespace MagiCore;
 
-public sealed class InMemoryStore : IMemoryStore, ITemporalMemoryStore
+public sealed class InMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader
 {
     private readonly ConcurrentDictionary<string, Memory> memories = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, float[]> vectors = new(StringComparer.Ordinal);
@@ -41,6 +41,17 @@ public sealed class InMemoryStore : IMemoryStore, ITemporalMemoryStore
         cancellationToken.ThrowIfCancellationRequested();
         memories.TryGetValue(id, out var memory);
         return Task.FromResult<Memory?>(memory);
+    }
+
+    Task<(Memory? Memory, IReadOnlyList<float>? Embedding)> IMemoryEmbeddingReader.GetWithEmbeddingAsync(string id, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (sync)
+        {
+            memories.TryGetValue(id, out var memory);
+            vectors.TryGetValue(id, out var vector);
+            return Task.FromResult<(Memory?, IReadOnlyList<float>?)>((memory, vector));
+        }
     }
 
     public async IAsyncEnumerable<Memory> GetAllAsync(MemoryFilter? filter = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

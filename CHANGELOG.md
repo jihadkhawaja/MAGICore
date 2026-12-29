@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The built-in stores reuse the saved image embedding for metadata and expiration changes. In-memory and VectorData rollback now restore image embeddings recorded in new history entries.
+- `RecallObjectsAsync` detects conflicting simultaneous positions regardless of sensor names or observation order.
+
 ## [v1.0.0] - 2026-09-05
 
 ### Breaking Changes
