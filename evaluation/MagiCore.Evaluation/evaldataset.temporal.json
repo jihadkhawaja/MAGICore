@@ -104,7 +104,8 @@
       "category": "single-hop",
       "question": "Who owned the Atlas rollout in 2025?",
       "expectedAnswer": "Noor owned the Atlas rollout.",
-      "evidence": ["Noor as rollout owner"]
+      "evidence": ["Noor as rollout owner"],
+      "staleEvidence": ["Mira owns"]
     },
     {
       "id": "atlas-region",

@@ -3,12 +3,35 @@ using System.Numerics.Tensors;
 
 namespace MagiCore;
 
-public sealed class InMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader
+public sealed class InMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader, IMemoryPurgeStore
 {
     private readonly ConcurrentDictionary<string, Memory> memories = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, float[]> vectors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<MemoryHistoryEntry>> history = new(StringComparer.Ordinal);
     private readonly object sync = new();
+
+    Task<IReadOnlyList<Memory>> IMemoryPurgeStore.GetSnapshotsForPurgeAsync(string userId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (sync)
+            return Task.FromResult<IReadOnlyList<Memory>>(history.Values.SelectMany(q => q)
+                .Select(h => h.Snapshot).OfType<Memory>().Where(m => m.UserId == userId).ToArray());
+    }
+
+    Task IMemoryPurgeStore.PurgeAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (sync)
+        {
+            foreach (var id in ids)
+            {
+                memories.TryRemove(id, out _);
+                vectors.TryRemove(id, out _);
+                history.TryRemove(id, out _);
+            }
+        }
+        return Task.CompletedTask;
+    }
 
     public Task SaveAsync(Memory memory, IReadOnlyList<float>? embedding = null, CancellationToken cancellationToken = default)
     {

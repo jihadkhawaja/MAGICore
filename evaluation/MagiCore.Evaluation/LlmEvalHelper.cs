@@ -44,7 +44,7 @@ internal sealed partial class LlmEvalHelper(IChatClient answerClient, IChatClien
         Return JSON with "reasoning" (one sentence) and "label" (CORRECT or WRONG). Do NOT include both labels.
         """;
 
-    public async Task<string> GenerateAnswerAsync(string question, IReadOnlyList<SearchResult> memories, CancellationToken cancellationToken)
+    public async Task<(string Text, long? Tokens)> GenerateAnswerAsync(string question, IReadOnlyList<SearchResult> memories, CancellationToken cancellationToken)
     {
         var context = memories.Count == 0
             ? "(no memories retrieved)"
@@ -54,7 +54,7 @@ internal sealed partial class LlmEvalHelper(IChatClient answerClient, IChatClien
             new ChatMessage(ChatRole.System, AnswerSystemPrompt),
             new ChatMessage(ChatRole.User, $"Retrieved memories:\n{context}\n\nQuestion: {question}")
         ], cancellationToken: cancellationToken);
-        return response.Text ?? string.Empty;
+        return (response.Text ?? string.Empty, response.Usage?.TotalTokenCount);
     }
 
     public async Task<JudgeOutcome> JudgeAsync(string question, string expectedAnswer, string generatedAnswer, CancellationToken cancellationToken)
@@ -70,7 +70,8 @@ internal sealed partial class LlmEvalHelper(IChatClient answerClient, IChatClien
             Correct: string.Equals(label, "CORRECT", StringComparison.OrdinalIgnoreCase),
             Reasoning: reasoning,
             F1: TokenF1(expectedAnswer, generatedAnswer, questionIsAdversarial: expectedAnswer.Contains("never", StringComparison.OrdinalIgnoreCase)),
-            Bleu1: Bleu1(expectedAnswer, generatedAnswer));
+            Bleu1: Bleu1(expectedAnswer, generatedAnswer),
+            Tokens: response.Usage?.TotalTokenCount);
     }
 
     private static (string Label, string Reasoning) ParseJudgment(string response)
@@ -170,4 +171,4 @@ internal sealed partial class LlmEvalHelper(IChatClient answerClient, IChatClien
     private static partial Regex TokenPattern();
 }
 
-internal sealed record JudgeOutcome(bool Correct, string Reasoning, double F1, double Bleu1);
+internal sealed record JudgeOutcome(bool Correct, string Reasoning, double F1, double Bleu1, long? Tokens);

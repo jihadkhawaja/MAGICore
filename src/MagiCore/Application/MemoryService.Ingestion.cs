@@ -42,8 +42,16 @@ public sealed partial class MemoryService : IMemoryService
         }
         if (addOptions.Infer && conflictResolver is not null)
         {
-            var existing = await GetAllAsync(CreateScopeFilter(addOptions), cancellationToken);
+            var existing = (await GetAllAsync(CreateScopeFilter(addOptions), cancellationToken))
+                .Where(m => m.AgentId == addOptions.AgentId && m.RunId == addOptions.RunId
+                    && m.Behavior == addOptions.Behavior && IsSearchable(m, null)
+                    && m.MemoryType == addOptions.MemoryType && !m.Metadata.ContainsKey(MemoryProvenance.Key))
+                .ToArray();
+            var permitted = existing.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
             var decisions = await conflictResolver.ResolveAsync(materialized, existing, addOptions, cancellationToken);
+            if (decisions.Any(d => d.Event is MemoryAction.Update or MemoryAction.Delete
+                && (d.MemoryId is null || !permitted.Contains(d.MemoryId))))
+                throw new InvalidOperationException("Conflict resolution targeted a memory outside its candidate set.");
             return await ApplyDecisionsAsync(decisions, addOptions, cancellationToken);
         }
         IReadOnlyList<MemoryInput> inputs = addOptions.Infer
@@ -66,6 +74,7 @@ public sealed partial class MemoryService : IMemoryService
         Guard.NotNull(image);
         var addOptions = options ?? new MemoryAddOptions();
         var metadata = (addOptions.Metadata ?? new Dictionary<string, string>()).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        if (metadata.ContainsKey(MemoryProvenance.Key)) throw new ArgumentException("Provenance is managed by the service.", nameof(options));
         if (!string.IsNullOrEmpty(image.MediaType)) metadata["media_type"] = image.MediaType!;
         if (image.Uri is not null) metadata["media_uri"] = image.Uri.ToString();
         AddReferenceTime(metadata, addOptions.ReferenceTime);
@@ -91,7 +100,7 @@ public sealed partial class MemoryService : IMemoryService
                 AgentId = addOptions.AgentId,
                 RunId = addOptions.RunId,
                 Scope = addOptions.Scope,
-                Metadata = metadata,
+                Metadata = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(metadata),
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 ExpiresAt = addOptions.ExpiresAt,
@@ -120,7 +129,8 @@ public sealed partial class MemoryService : IMemoryService
     public Task<AddResult> AddAsync(Uri imageUri, string mediaType = "image/jpeg", MemoryAddOptions? options = null, CancellationToken cancellationToken = default) =>
         AddAsync(Message.CreateDataContent(imageUri, mediaType), options, cancellationToken);
 
-    private async Task<AddResult> SaveInputsAsync(IEnumerable<MemoryInput> inputs, MemoryAddOptions addOptions, CancellationToken cancellationToken)
+    private async Task<AddResult> SaveInputsAsync(IEnumerable<MemoryInput> inputs, MemoryAddOptions addOptions,
+        CancellationToken cancellationToken, string? provenance = null, IReadOnlyDictionary<MemoryInput, string>? messageSources = null)
     {
         var saved = new List<Memory>();
         var actions = new List<MemoryActionResult>();
@@ -129,10 +139,15 @@ public sealed partial class MemoryService : IMemoryService
 
         if (addOptions.Deduplicate || admissionGate is not null)
         {
-            await foreach (var existing in store.GetAllAsync(CreateScopeFilter(addOptions), cancellationToken))
+            foreach (var existing in await GetAllAsync(CreateScopeFilter(addOptions), cancellationToken))
             {
+                if (existing.AgentId != addOptions.AgentId || existing.RunId != addOptions.RunId || existing.Behavior != addOptions.Behavior
+                    || !IsSearchable(existing, new MemoryFilter(MemoryType: addOptions.MemoryType))) continue;
                 existingMemories.Add(existing);
-                if (addOptions.Deduplicate)
+                var prior = existing.Metadata.GetValueOrDefault(MemoryProvenance.Key);
+                if (messageSources is not null && prior is not null)
+                    deduplicationKeys.Add(prior);
+                else if (addOptions.Deduplicate && prior == provenance)
                 {
                     var contentHash = string.IsNullOrEmpty(existing.Hash) ? ComputeHash(existing.Text) : existing.Hash;
                     deduplicationKeys.Add(ComputeDeduplicationKey(contentHash, GetReferenceTime(existing.Metadata)));
@@ -172,7 +187,9 @@ public sealed partial class MemoryService : IMemoryService
 
             var hash = ComputeHash(text);
             var referenceTime = addOptions.ReferenceTime ?? GetReferenceTime(input.Metadata) ?? GetReferenceTime(addOptions.Metadata);
-            if (addOptions.Deduplicate && !deduplicationKeys.Add(ComputeDeduplicationKey(hash, referenceTime)))
+            var source = messageSources is null ? provenance : messageSources[input];
+            var key = messageSources is null ? ComputeDeduplicationKey(hash, referenceTime) : messageSources[input];
+            if (addOptions.Deduplicate && !deduplicationKeys.Add(key))
             {
                 actions.Add(new MemoryActionResult(null, text, MemoryAction.None));
                 continue;
@@ -183,6 +200,8 @@ public sealed partial class MemoryService : IMemoryService
             {
                 foreach (var item in input.Metadata) metadata[item.Key] = item.Value;
             }
+            if (metadata.ContainsKey(MemoryProvenance.Key)) throw new ArgumentException("Provenance is managed by the service.", nameof(inputs));
+            if (source is not null) metadata[MemoryProvenance.Key] = source;
             AddReferenceTime(metadata, addOptions.ReferenceTime);
             pending.Add(new Memory
             {
@@ -192,7 +211,7 @@ public sealed partial class MemoryService : IMemoryService
                 AgentId = addOptions.AgentId,
                 RunId = addOptions.RunId,
                 Scope = input.Scope,
-                Metadata = metadata,
+                Metadata = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(metadata),
                 CreatedAt = now,
                 UpdatedAt = now,
                 ExpiresAt = input.ExpiresAt ?? addOptions.ExpiresAt,
@@ -212,7 +231,8 @@ public sealed partial class MemoryService : IMemoryService
 
         var records = pending.Select((memory, index) => new MemoryVectorRecord(memory, generatedVectors[index])).ToArray();
         var enrichments = new Dictionary<string, MemoryEnrichment>(StringComparer.Ordinal);
-        foreach (var record in records) enrichments[record.Memory.Id] = await PrepareEnrichmentAsync(record.Memory.Text, cancellationToken);
+        foreach (var record in records)
+            if (IsSearchable(record.Memory, null)) enrichments[record.Memory.Id] = await PrepareEnrichmentAsync(record.Memory.Text, cancellationToken);
         var historyEntries = records.Select(record => CreateHistoryEntry(record.Memory, MemoryHistoryEvent.Add, null, record.Memory.Text, embedding: record.Embedding)).ToArray();
 
         var writeRecords = records.Select((record, index) => new MemoryWriteRecord(record.Memory, record.Embedding, historyEntries[index]!)).ToArray();
@@ -224,7 +244,8 @@ public sealed partial class MemoryService : IMemoryService
             await indexLock.WaitAsync(cancellationToken);
             try { vectors[memory.Id] = record.Embedding.ToArray(); }
             finally { indexLock.Release(); }
-            await ApplyEnrichmentAsync(enrichments[memory.Id], memory.Id, cancellationToken);
+            if (enrichments.TryGetValue(memory.Id, out var enrichment))
+                await ApplyEnrichmentAsync(enrichment, memory.Id, cancellationToken);
             saved.Add(memory);
             actions.Add(new MemoryActionResult(memory.Id, memory.Text, MemoryAction.Add));
         }

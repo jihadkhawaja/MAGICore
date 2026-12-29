@@ -13,6 +13,9 @@ MagiCore is a standalone .NET memory library that runs locally with the provider
 | Goal | Guide |
 | --- | --- |
 | Build and test without external services | [Getting started](getting-started.md) |
+| Correct summaries and permanently forget a source | [Long-term memory](long-term-memory.md) |
+| Follow graph paths and recover dated evidence | [Adaptive search](adaptive-search.md) |
+| Learn from outcomes, track intentions and manage retention | [Agent learning](agent-learning.md) |
 | Use OpenAI, Azure OpenAI, Ollama, or another `Microsoft.Extensions.AI` provider | [Providers and persistence](providers-and-persistence.md#1-openai--azure-openai) |
 | Persist vectors in PostgreSQL, SQLite, Qdrant, or another vector store | [Providers and persistence](providers-and-persistence.md#4-microsoftextensionsvectordata-persistence-postgresql-sqlite-azure-ai-search-redis-etc) |
 | Build an embodied 3D memory workflow | [Godot spatial memory sample](../samples/3DSpatialMemoryGodot/README.md) |

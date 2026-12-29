@@ -7,8 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\MagiCore.Tests\Unit\RoboticsMemoryTests.cs" Link="RoboticsMemoryTests.cs" />
+    <Compile Include="..\MagiCore.Tests\Unit\AgentLearningTests.cs" Link="AgentLearningTests.cs" />
+    <Compile Include="..\MagiCore.Tests\Unit\MemoryBoundaryTests.cs" Link="MemoryBoundaryTests.cs" />
     <ProjectReference Include="..\..\src\MagiCore\MagiCore.csproj" SetTargetFramework="TargetFramework=netstandard2.0" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.11" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="System.Net.Http.Json" Version="10.0.11" />
     <PackageReference Include="System.Text.Json" Version="10.0.16" />

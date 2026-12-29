@@ -9,7 +9,8 @@ internal static class HybridSearchScorer
         var queryTerms = Tokenize(query);
         var keywordScores = queryTerms.Length == 0 ? new Dictionary<string, double>(StringComparer.Ordinal) : ScoreBm25(queryTerms, semanticResults);
         var hasKeyword = keywordScores.Count > 0;
-        var hasEntity = entityBoosts.Count > 0;
+        // A stale or out-of-scope link must not change the scale for visible candidates.
+        var hasEntity = entityBoosts.Count > 0 && semanticResults.Any(hit => entityBoosts.ContainsKey(hit.Memory.Id));
         var maxPossible = 1d + (hasKeyword ? 1d : 0d) + (hasEntity ? 0.5d : 0d);
 
         return semanticResults.Select(result =>
@@ -98,7 +99,7 @@ internal static class HybridSearchScorer
         return 1 / (1 + Math.Exp(-steepness * (score - midpoint)));
     }
 
-    private static string[] Tokenize(string text)
+    internal static string[] Tokenize(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
         var span = text.AsSpan();

@@ -23,7 +23,9 @@ public sealed partial class MemoryService : IMemoryService
         if (effective.TopK < 0) throw new ArgumentOutOfRangeException(nameof(searchOptions));
         if (effective.TopK == 0) return [];
 
-        var memoriesAtPoint = await GetAllAtAsync(pointInTime, ApplySearchFilter(effective), cancellationToken);
+        var filter = ApplySearchFilter(effective);
+        var snapshot = await GetAllAtAsync(pointInTime, filter, cancellationToken);
+        IReadOnlyList<Memory> memoriesAtPoint = snapshot.Where(memory => IsSearchable(memory, filter)).ToArray();
         var timeRange = await ResolveTimeRangeAsync(query, effective, cancellationToken);
         if (timeRange is not null)
         {
@@ -62,14 +64,14 @@ public sealed partial class MemoryService : IMemoryService
         }
         var effective = searchOptions ?? new MemorySearchOptions { TopK = options.DefaultTopK, Threshold = options.MinimumScore, Hybrid = false };
         if (effective.TopK < 0) throw new ArgumentOutOfRangeException(nameof(searchOptions));
+        if (effective.TopK == 0) return [];
 
-        var effectiveOptions = effective with { Filter = ApplySearchFilter(effective) };
+        var effectiveOptions = effective with { Filter = ApplySearchFilter(effective), Adaptive = null };
+        if (effective.TimeRange is not null) ValidateTimeRange(effective.TimeRange);
         var queryVector = await imageEmbeddings.GenerateVectorCoreAsync(image, cancellationToken);
-        var candidateLimit = Math.Max(effective.TopK * 4, 60);
-        var semanticResults = await store.SearchAsync(queryVector, effectiveOptions.Filter, candidateLimit, cancellationToken);
+        var semanticResults = await ReadCandidatesAsync(queryVector, effectiveOptions, effective.TimeRange, null, cancellationToken);
 
         return semanticResults
-            .Where(result => effective.TimeRange is null || IsInTimeRange(result.Memory, ValidateTimeRange(effective.TimeRange), effective.IncludeUndatedMemories))
             .Where(result => result.Score >= effective.Threshold)
             .OrderByDescending(result => result.Score)
             .Take(effective.TopK)
@@ -86,21 +88,51 @@ public sealed partial class MemoryService : IMemoryService
     private async Task<IReadOnlyList<SearchResult>> SearchCoreAsync(string query, MemorySearchOptions searchOptions, CancellationToken cancellationToken)
     {
         if (searchOptions.TopK < 0) throw new ArgumentOutOfRangeException(nameof(searchOptions));
+        if (searchOptions.TopK == 0) return [];
         var effectiveOptions = searchOptions with { Filter = ApplySearchFilter(searchOptions) };
         var queryVector = await embeddings.GenerateVectorCoreAsync(query, cancellationToken);
-        var candidateLimit = Math.Max(searchOptions.TopK * 4, 60);
-        var semanticResults = await store.SearchAsync(queryVector, effectiveOptions.Filter, candidateLimit, cancellationToken);
-
-        return await RankSearchResultsAsync(query, effectiveOptions, semanticResults, cancellationToken);
+        return await RankSearchResultsAsync(query, effectiveOptions, queryVector, null, cancellationToken);
     }
 
-    private async Task<IReadOnlyList<SearchResult>> RankSearchResultsAsync(string query, MemorySearchOptions searchOptions, IReadOnlyList<SearchResult> semanticResults, CancellationToken cancellationToken)
+    private static int CandidateLimit(MemorySearchOptions search)
+    {
+        if (search.Adaptive is { } adaptive)
+        {
+            if (!search.Hybrid || adaptive.MaxCandidates <= 0 || adaptive.MaxHops < 0 || adaptive.MaxExpansionRounds < 0)
+                throw new ArgumentException("Adaptive search requires hybrid ranking, a positive candidate limit and nonnegative expansion limits.", nameof(search));
+            return adaptive.MaxCandidates;
+        }
+        return (int)Math.Min(int.MaxValue, Math.Max(search.TopK * 4L, 60));
+    }
+
+    // Stores return the best vector matches before event-time and provenance checks.
+    // Preserve the fast batch path and widen only the individual shortfalls.
+    private async Task<IReadOnlyList<SearchResult>> ReadCandidatesAsync(
+        IReadOnlyList<float> vector, MemorySearchOptions search, MemoryTimeRange? range,
+        IReadOnlyList<SearchResult>? firstPage, CancellationToken cancellationToken)
+    {
+        var target = CandidateLimit(search);
+        var limit = target;
+        var page = firstPage ?? await store.SearchAsync(vector, search.Filter, limit, cancellationToken);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var candidates = page.Where(hit => MemoryFilterEvaluator.Matches(hit.Memory, search.Filter)
+                && (range is null || IsInTimeRange(hit.Memory, range, search.IncludeUndatedMemories))).ToArray();
+            var visible = await FilterVisibleAsync(candidates, search.Filter, cancellationToken);
+            if (visible.Count >= target || page.Count < limit || limit == int.MaxValue)
+                return visible.Count <= target ? visible : visible.Take(target).ToArray();
+
+            limit = (int)Math.Min(int.MaxValue, 2L * limit);
+            page = await store.SearchAsync(vector, search.Filter, limit, cancellationToken);
+        }
+    }
+
+    private async Task<IReadOnlyList<SearchResult>> RankSearchResultsAsync(string query, MemorySearchOptions searchOptions,
+        IReadOnlyList<float> queryVector, IReadOnlyList<SearchResult>? firstPage, CancellationToken cancellationToken)
     {
         var timeRange = await ResolveTimeRangeAsync(query, searchOptions, cancellationToken);
-        if (timeRange is not null)
-        {
-            semanticResults = semanticResults.Where(result => IsInTimeRange(result.Memory, timeRange, searchOptions.IncludeUndatedMemories)).ToArray();
-        }
+        var semanticResults = await ReadCandidatesAsync(queryVector, searchOptions, timeRange, firstPage, cancellationToken);
         var queryEntities = await entityExtractor.ExtractAsync(query, cancellationToken);
         var entityBoosts = (await entityStore.GetMemoryBoostsAsync(queryEntities, cancellationToken)).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         if (graphStore is not null)
@@ -110,7 +142,10 @@ public sealed partial class MemoryService : IMemoryService
                 entityBoosts[boost.Key] = Math.Min(0.5, entityBoosts.GetValueOrDefault(boost.Key) + boost.Value);
             }
         }
-        IReadOnlyList<SearchResult> ranked = searchOptions.Hybrid
+        IReadOnlyList<SearchResult> ranked;
+        if (searchOptions.Adaptive is { } adaptive)
+            ranked = await ExpandCandidatesAsync(query, searchOptions, adaptive, timeRange, semanticResults, entityBoosts, cancellationToken);
+        else ranked = searchOptions.Hybrid
             ? HybridSearchScorer.ScoreAndRank(query, semanticResults, entityBoosts, searchOptions.Threshold, searchOptions.TopK, searchOptions.Explain)
             : semanticResults.Where(result => result.Score >= searchOptions.Threshold)
                 .OrderByDescending(result => result.Score)
@@ -125,7 +160,7 @@ public sealed partial class MemoryService : IMemoryService
         {
             ranked = ApplyRecencyBias(ranked, searchOptions, DateTimeOffset.UtcNow);
         }
-        return ranked;
+        return searchOptions.Adaptive is null ? ranked : ranked.Take(searchOptions.TopK).ToArray();
     }
 
     private static IReadOnlyList<SearchResult> ApplyRecencyBias(IReadOnlyList<SearchResult> ranked, MemorySearchOptions searchOptions, DateTimeOffset now)
@@ -157,16 +192,17 @@ public sealed partial class MemoryService : IMemoryService
         var effective = searchOptions ?? new MemorySearchOptions { TopK = options.DefaultTopK, Threshold = options.MinimumScore, Hybrid = options.EnableHybridSearch };
         effective = effective with { Filter = ApplySearchFilter(effective) };
         if (effective.TopK < 0) throw new ArgumentOutOfRangeException(nameof(searchOptions));
+        if (effective.TopK == 0) return materialized.Select(_ => (IReadOnlyList<SearchResult>)[]).ToArray();
 
         var queryVectors = await embeddings.GenerateVectorBatchCoreAsync(materialized, cancellationToken);
         if (queryVectors.Count != materialized.Length) throw new InvalidOperationException("The embedding provider returned a different number of vectors than input queries.");
-        var semanticBatches = await store.SearchBatchAsync(queryVectors, effective.Filter, Math.Max(effective.TopK * 4, 60), cancellationToken);
+        var semanticBatches = await store.SearchBatchAsync(queryVectors, effective.Filter, CandidateLimit(effective), cancellationToken);
         if (semanticBatches.Count != materialized.Length) throw new InvalidOperationException("The vector store returned a different number of result sets than input queries.");
 
         var batchedResults = new IReadOnlyList<SearchResult>[materialized.Length];
         for (var index = 0; index < materialized.Length; index++)
         {
-            batchedResults[index] = await RankSearchResultsAsync(materialized[index], effective, semanticBatches[index], cancellationToken);
+            batchedResults[index] = await RankSearchResultsAsync(materialized[index], effective, queryVectors[index], semanticBatches[index], cancellationToken);
         }
         return batchedResults;
     }

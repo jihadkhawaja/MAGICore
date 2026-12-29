@@ -14,6 +14,7 @@ internal sealed record ScenarioDefinition
     public bool Deduplicate { get; init; } = true;
     public bool UseConflictResolver { get; init; }
     public bool Hybrid { get; init; } = true;
+    public AdaptiveSearchOptions? Adaptive { get; init; }
     public bool Rerank { get; init; }
     public double Threshold { get; init; } = 0.1;
     public double RecencyBias { get; init; }
@@ -81,6 +82,14 @@ internal static class Scenarios
             Name = "infer-off",
             Description = "Raw message storage (Infer = false); no LLM extraction at add time.",
             Infer = false
+        },
+        new ScenarioDefinition
+        {
+            Name = "adaptive",
+            Description = "Raw message storage with adaptive candidate fusion, without a graph provider.",
+            Infer = false,
+            Adaptive = new AdaptiveSearchOptions { MaxHops = 0 },
+            IncludeInDefaultRun = false
         },
         new ScenarioDefinition
         {

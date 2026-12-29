@@ -137,4 +137,8 @@ var scoped = await memory.SearchAtAsync(
 
 `RollbackAsync` is destructive. With a filter, it restores only historical snapshots that matched the filter at the requested timestamp. Matching memories created after that timestamp are deleted using their current state for filter evaluation; nonmatching memories remain unchanged.
 
-Point-in-time reads require an `ITemporalMemoryStore`. `InMemoryStore` and `VectorDataMemoryStore` support them; `QdrantMemoryStore` does not. `VectorDataMemoryStore` currently reconstructs history from mutations captured by the active store instance, so point-in-time reads and rollback are not restart-safe even when a history collection is configured.
+Point-in-time reads require an `ITemporalMemoryStore`. `InMemoryStore` and `VectorDataMemoryStore` support them. `QdrantMemoryStore` has no historical snapshots.
+
+When a VectorData history collection is configured, history reads, rollback and permanent forgetting consult it across service instances. The connector must support filtered retrieval and deletion. Use dedicated collections. Reset clears the history collection as well as current memory. Without a history collection, history belongs to the individual adapter and disappears on restart. Never share the same backing data between independent adapters with separate local histories when erasure matters.
+
+Pair persistent memory with persistent trajectory storage for deferred extraction. See [long-term memory and upgrades](long-term-memory.md) for source validation, irreversible forgetting and coordination across adapters.

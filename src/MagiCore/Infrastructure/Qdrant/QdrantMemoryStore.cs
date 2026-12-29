@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace MagiCore;
 
-public sealed class QdrantMemoryStore : IMemoryStore, IMemoryEmbeddingReader
+public sealed class QdrantMemoryStore : IMemoryStore, IMemoryEmbeddingReader, IMemoryPurgeStore
 {
     private const int ScrollPageSize = 256;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -106,17 +106,33 @@ public sealed class QdrantMemoryStore : IMemoryStore, IMemoryEmbeddingReader
 
         using var response = await SendAsync(HttpMethod.Post, $"{collectionPath}/points/search", searchBody, cancellationToken);
         var payload = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken);
-        var resultsArray = payload?["result"]?.AsArray();
-        if (resultsArray is null) return [];
+        return await CompleteSearchAsync(searchBody, payload?["result"]?.AsArray(), filter, topK, cancellationToken);
+    }
 
+    // Metadata and expiry are checked locally. A full server page with rejected
+    // points is not evidence that the eligible vector results are exhausted.
+    private async Task<IReadOnlyList<SearchResult>> CompleteSearchAsync(JsonObject searchBody,
+        JsonArray? page, MemoryFilter? filter, int topK, CancellationToken cancellationToken)
+    {
         var results = new List<SearchResult>();
-        foreach (var item in resultsArray)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var offset = 0;
+        while (page is { Count: > 0 })
         {
-            var memory = ReadMemory(item?["payload"]?["memory"]);
-            if (memory is null) continue;
-            if (!MemoryFilterEvaluator.Matches(memory, filter)) continue;
-            var score = item?["score"]?.GetValue<double>() ?? 0;
-            results.Add(new SearchResult(memory, score));
+            var previous = seen.Count;
+            foreach (var item in page)
+            {
+                var memory = ReadMemory(item?["payload"]?["memory"]);
+                if (memory is null || !seen.Add(memory.Id) || !MemoryFilterEvaluator.Matches(memory, filter)) continue;
+                results.Add(new SearchResult(memory, item?["score"]?.GetValue<double>() ?? 0));
+                if (results.Count == topK) return results;
+            }
+            if (page.Count < topK || seen.Count == previous) break;
+            offset = checked(offset + page.Count);
+            searchBody["offset"] = offset;
+            using var response = await SendAsync(HttpMethod.Post, $"{collectionPath}/points/search", searchBody, cancellationToken);
+            var payload = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken);
+            page = payload?["result"]?.AsArray();
         }
         return results;
     }
@@ -150,25 +166,22 @@ public sealed class QdrantMemoryStore : IMemoryStore, IMemoryEmbeddingReader
         var batchArray = payload?["result"]?.AsArray();
         if (batchArray is null) return embeddings.Select(_ => (IReadOnlyList<SearchResult>)[]).ToArray();
 
+        if (batchArray.Count != searches.Length)
+            throw new InvalidOperationException("The vector store returned a different number of result sets than input queries.");
         var batchedResults = new List<IReadOnlyList<SearchResult>>(batchArray.Count);
-        foreach (var resultSet in batchArray)
+        for (var index = 0; index < batchArray.Count; index++)
         {
-            var results = new List<SearchResult>();
-            if (resultSet is JsonArray items)
-            {
-                foreach (var item in items)
-                {
-                    var memory = ReadMemory(item?["payload"]?["memory"]);
-                    if (memory is null) continue;
-                    if (!MemoryFilterEvaluator.Matches(memory, filter)) continue;
-                    var score = item?["score"]?.GetValue<double>() ?? 0;
-                    results.Add(new SearchResult(memory, score));
-                }
-            }
-            batchedResults.Add(results);
+            batchedResults.Add(await CompleteSearchAsync(searches[index].AsObject(), batchArray[index] as JsonArray,
+                filter, topK, cancellationToken));
         }
         return batchedResults;
     }
+
+    Task<IReadOnlyList<Memory>> IMemoryPurgeStore.GetSnapshotsForPurgeAsync(string userId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Memory>>([]);
+
+    Task IMemoryPurgeStore.PurgeAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken) =>
+        DeleteIdsAsync(ids.ToArray(), cancellationToken);
 
     public async Task DeleteAsync(string id, MemoryHistoryEntry? history = null, CancellationToken cancellationToken = default)
     {

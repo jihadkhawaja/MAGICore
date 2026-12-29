@@ -66,6 +66,17 @@ internal static class ReportWriter
         }
         builder.AppendLine();
 
+        builder.AppendLine("## Evidence and context cost");
+        builder.AppendLine();
+        builder.AppendLine("| Scenario | Complete evidence | Stale exposure | Retrieved words | Answer and judge tokens |");
+        builder.AppendLine("| --- | ---: | ---: | ---: | ---: |");
+        foreach (var scenario in report.ScenarioReports.Where(item => item.Error is null))
+        {
+            builder.AppendLine($"| {scenario.Name} | {Fraction(scenario.CompleteHits, scenario.EvidenceQuestions)} | {Fraction(scenario.StaleExposures, scenario.StaleQuestions)} | {scenario.RetrievedWords} | {scenario.AnswerAndJudgeTokens?.ToString() ?? "n/a"} |");
+        }
+        builder.AppendLine();
+        builder.AppendLine("Coverage and exposure use only annotated questions. Word counts cover retrieved text. Token totals require provider usage for every answer and judge call and exclude ingestion, embeddings and reranking.");
+        builder.AppendLine();
         builder.AppendLine("## Accuracy by category");
         builder.AppendLine();
         var categories = report.ScenarioReports
@@ -119,4 +130,5 @@ internal static class ReportWriter
     }
 
     private static string FormatInterval(double? lower, double? upper) => lower is null || upper is null ? "n/a" : $"95% CI {lower.Value:P0}-{upper.Value:P0}";
+    internal static string Fraction(int numerator, int denominator) => denominator == 0 ? "n/a" : $"{numerator}/{denominator}";
 }

@@ -3,7 +3,7 @@ using Microsoft.Extensions.AI;
 
 namespace MagiCore.Evaluation;
 
-internal static class CapabilityRunner
+internal static partial class CapabilityRunner
 {
     internal static async Task<CapabilityReport> RunAsync(bool liveModelAvailable, CancellationToken cancellationToken)
     {
@@ -309,6 +309,8 @@ internal static class CapabilityRunner
             Expect((await service.GetHistoryAsync(id, cancellationToken)).Count == 0, "ResetAsync retained history.");
             return "Cleared memories, vectors, entities, graph state, and history.";
         });
+
+        await CheckAgentMemoryAsync(checks, cancellationToken);
 
         AddCoverage(checks, "OpenAI-compatible chat and embeddings", "Provider", liveModelAvailable,
             liveModelAvailable ? "Exercised by the live quality matrix." : "Requires configured model credentials; run without --self-test.");

@@ -27,6 +27,12 @@
 | `UpdateAsync(string, MemoryUpdate, ...)` | Leave `Text` unset to change metadata, reference time or expiration while retaining the stored vector on the built-in stores. |
 | `DeleteAsync(string)` | Delete one memory by ID. |
 | `DeleteAllAsync(MemoryFilter?)` | Delete all matching memories and return the count. |
+| `AppendTrajectoryAsync`, `ExtractOnDemandAsync` | Store an episode and extract scoped memories with message or episode provenance. |
+| `ConsolidateAsync`, `ObserveAsync` | Build traceable summaries or bounded observations and reflections. |
+| `ForgetAsync`, `ForgetEpisodeAsync` | Permanently purge a selected memory or contextual episode with dependent records and history. |
+| `RecordExperienceAsync`, `RecallProceduresAsync` | Record measured outcomes and rank procedures with supporting evidence. |
+| `RememberIntentionAsync`, `GetDueIntentionsAsync`, `ResolveIntentionAsync` | Store, poll and resolve cue-based or scheduled reminders. |
+| `PreviewRetentionAsync`, `ApplyRetentionAsync` | Rank retention candidates using explicit usage and a time budget expressed as a half-life. |
 | `GetHistoryAsync(string)` | Return chronological `ADD`, `UPDATE`, and `DELETE` events for one memory. |
 | `RollbackAsync(DateTimeOffset, MemoryFilter?)` | Restore matching memories to their state at a timestamp and delete matching memories created later. |
 | `RollbackToHistoryAsync(string)` | Roll back memory state to the timestamp of one history entry. |
@@ -34,6 +40,8 @@
 | `ResetAsync()` | Clear memory, history, vector cache, entities, and graph state. |
 
 All methods are asynchronous and accept an optional `CancellationToken`.
+
+Use [long-term memory](long-term-memory.md) for source revisions, upgrade notes and erasure boundaries. `ObserveAsync`, `ForgetAsync` and `ForgetEpisodeAsync` require the optional `IMemoryMaintenance` capability. The [agent learning extensions](agent-learning.md) work through the existing `IMemoryService` methods. For opt-in multi-hop search, see [adaptive search](adaptive-search.md) and `MemorySearchOptions.Adaptive`.
 
 For direct image memories, supplying `Text` to an update generates a text embedding.
 When `Text` is omitted, the service reuses the vector returned by the built-in

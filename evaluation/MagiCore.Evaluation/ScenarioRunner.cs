@@ -92,6 +92,7 @@ internal sealed class ScenarioRunner(
                         TopK = topK,
                         Threshold = scenario.Threshold,
                         Hybrid = scenario.Hybrid,
+                        Adaptive = scenario.Adaptive,
                         Rerank = scenario.Rerank && !retrievalOnly,
                         RecencyBias = scenario.RecencyBias,
                         FreshnessWindow = scenario.FreshnessWindowDays is null ? null : TimeSpan.FromDays(scenario.FreshnessWindowDays.Value),
@@ -131,28 +132,33 @@ internal sealed class ScenarioRunner(
         Stopwatch searchWatch,
         CancellationToken cancellationToken)
     {
-        var retrievedTexts = searchResults.Select(r => r.Memory.Text).ToArray();
-        var retrievalHit = question.IsAdversarial
-            ? searchResults.Count == 0
-            : question.Evidence.Count == 0 || question.Evidence.Any(evidence => retrievedTexts.Any(text => text.Contains(evidence, StringComparison.OrdinalIgnoreCase)));
+        var retrieval = ScoreRetrieval(question, searchResults.Select(r => r.Memory.Text).ToArray(), searchWatch.Elapsed.TotalMilliseconds);
+        if (retrievalOnly || llmHelper is null) return retrieval;
 
-        if (retrievalOnly || llmHelper is null)
-        {
-            return new QuestionResult
-            {
-                QuestionId = question.Id,
-                Category = question.Category,
-                Question = question.Question,
-                ExpectedAnswer = question.ExpectedAnswer,
-                RetrievalHit = retrievalHit,
-                RetrievedCount = searchResults.Count,
-                SearchLatencyMs = searchWatch.Elapsed.TotalMilliseconds,
-                RetrievedMemories = retrievedTexts
-            };
-        }
-
-        var generatedAnswer = await llmHelper.GenerateAnswerAsync(question.Question, searchResults, cancellationToken);
+        var (generatedAnswer, tokens) = await llmHelper.GenerateAnswerAsync(question.Question, searchResults, cancellationToken);
         var outcome = await llmHelper.JudgeAsync(question.Question, question.ExpectedAnswer, generatedAnswer, cancellationToken);
+        return retrieval with
+        {
+            GeneratedAnswer = generatedAnswer,
+            AnswerTokens = tokens,
+            JudgeTokens = outcome.Tokens,
+            JudgeVerdict = outcome.Correct ? "CORRECT" : "WRONG",
+            JudgeReasoning = outcome.Reasoning,
+            Correct = outcome.Correct,
+            F1 = outcome.F1,
+            Bleu1 = outcome.Bleu1
+        };
+    }
+
+    internal static QuestionResult ScoreRetrieval(EvalQuestion question, IReadOnlyList<string> texts, double latencyMs)
+    {
+        bool Matches(string phrase) => texts.Any(text => text.Contains(phrase, StringComparison.OrdinalIgnoreCase));
+        bool? complete = null;
+        if (!question.IsAdversarial)
+        {
+            if (question.EvidenceGroups.Count != 0) complete = question.EvidenceGroups.All(group => group.Any(Matches));
+            else if (question.Evidence.Count != 0) complete = question.Evidence.All(Matches);
+        }
 
         return new QuestionResult
         {
@@ -160,16 +166,16 @@ internal sealed class ScenarioRunner(
             Category = question.Category,
             Question = question.Question,
             ExpectedAnswer = question.ExpectedAnswer,
-            GeneratedAnswer = generatedAnswer,
-            JudgeVerdict = outcome.Correct ? "CORRECT" : "WRONG",
-            JudgeReasoning = outcome.Reasoning,
-            Correct = outcome.Correct,
-            F1 = outcome.F1,
-            Bleu1 = outcome.Bleu1,
-            RetrievalHit = retrievalHit,
-            RetrievedCount = searchResults.Count,
-            SearchLatencyMs = searchWatch.Elapsed.TotalMilliseconds,
-            RetrievedMemories = retrievedTexts
+            RetrievalHit = question.IsAdversarial
+                ? texts.Count == 0
+                : question.Evidence.Count != 0 ? question.Evidence.Any(Matches)
+                : question.EvidenceGroups.Count == 0 || question.EvidenceGroups.Any(group => group.Any(Matches)),
+            CompleteEvidence = complete,
+            StaleExposure = question.StaleEvidence.Count == 0 ? null : question.StaleEvidence.Any(Matches),
+            RetrievedWords = texts.Sum(text => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length),
+            RetrievedCount = texts.Count,
+            SearchLatencyMs = latencyMs,
+            RetrievedMemories = texts
         };
     }
 
