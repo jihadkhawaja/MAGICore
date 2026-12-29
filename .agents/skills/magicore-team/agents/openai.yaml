@@ -1,0 +1,4 @@
+interface:
+  display_name: "MagiCore Team"
+  short_description: "Plan, implement, test, and review MagiCore changes"
+  default_prompt: "Use $magicore-team to triage MagiCore maintenance needs with subagents and recommend the next change."
