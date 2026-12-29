@@ -86,9 +86,7 @@ public static partial class RoboticsMemoryExtensions
             var confidence = (lastSeen?.Observation.Confidence ?? 0)
                 * Math.Pow(0.5, age.TotalSeconds / options.ConfidenceHalfLife.TotalSeconds);
             var conflicted = history.GroupBy(item => (item.SourceId, item.ObservationId)).Any(events => events.Count() > 1)
-                || newest.Any(item => item.Visibility != latest.Visibility
-                || item.Observation.Position.DistanceTo(latest.Observation.Position)
-                    > item.PositionUncertainty + latest.PositionUncertainty + options.MovementThreshold);
+                || HasSimultaneousConflict(newest, options.MovementThreshold, cancellationToken);
             var state = conflicted ? SpatialBeliefState.Conflicted
                 : latest.Visibility == ObjectVisibility.Absent ? SpatialBeliefState.Missing
                 : latest.Visibility == ObjectVisibility.Occluded ? SpatialBeliefState.Occluded
@@ -161,6 +159,25 @@ public static partial class RoboticsMemoryExtensions
                 relations.Add(new(subject.EntityId, target.EntityId, SpatialRelationKind.Above, distance));
         }
         return relations;
+    }
+
+    private static bool HasSimultaneousConflict(RoboticsObservation[] newest, double movementThreshold, CancellationToken cancellationToken)
+    {
+        // Two sensors can each agree with the selected observation while disagreeing with each other.
+        for (var i = 1; i < newest.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var current = newest[i];
+            for (var j = 0; j < i; j++)
+            {
+                var other = newest[j];
+                if (current.Visibility != other.Visibility
+                    || current.Observation.Position.DistanceTo(other.Observation.Position)
+                        > current.PositionUncertainty + other.PositionUncertainty + movementThreshold)
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static void Validate(RoboticsObservation evidence)

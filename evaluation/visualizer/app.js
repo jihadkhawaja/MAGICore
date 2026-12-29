@@ -434,12 +434,14 @@
           };
           nodes.push(qNode);
           nodeMap.set(qNode.id, qNode);
+          addRetrievedMemories(qNode);
         });
       });
 
-        // 3. Process Retrieved Memories
+      // 3. Process Retrieved Memories
+      function addRetrievedMemories(qNode) {
         if (state.filters.nodeTypes.has('memory')) {
-          (res.RetrievedMemories || []).forEach((memText, rankIdx) => {
+          qNode.retrievedMemories.forEach((memText, rankIdx) => {
             const memKey = memText.trim();
             let memNode = memoryMap.get(memKey);
 
@@ -492,9 +494,9 @@
 
             // Track Question Retrieval
             memNode.retrievedBy.push({
-              questionId: res.QuestionId,
+              questionId: qNode.questionId,
               rank: rankIdx + 1,
-              verdict: res.JudgeVerdict
+              verdict: qNode.judgeVerdict
             });
             memNode.radius = Math.min(25, 15 + memNode.retrievedBy.length * 1.2);
 
@@ -515,7 +517,7 @@
             }
           });
         }
-      });
+      }
     }
 
     // 4. Multi-Hop & Temporal Reasoning Chains

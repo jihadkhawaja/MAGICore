@@ -24,6 +24,7 @@
 | `GetAllAtAsync(DateTimeOffset, MemoryFilter?)` | List filtered memory state at a timestamp without changing current memories. |
 | `GetPageAsync(MemoryPageOptions, MemoryFilter?)` | Return a page plus the total matching count. |
 | `UpdateAsync(string, string, ...)` | Replace text and optionally metadata, then regenerate its embedding. |
+| `UpdateAsync(string, MemoryUpdate, ...)` | Leave `Text` unset to change metadata, reference time or expiration while retaining the stored vector on the built-in stores. |
 | `DeleteAsync(string)` | Delete one memory by ID. |
 | `DeleteAllAsync(MemoryFilter?)` | Delete all matching memories and return the count. |
 | `GetHistoryAsync(string)` | Return chronological `ADD`, `UPDATE`, and `DELETE` events for one memory. |
@@ -33,6 +34,12 @@
 | `ResetAsync()` | Clear memory, history, vector cache, entities, and graph state. |
 
 All methods are asynchronous and accept an optional `CancellationToken`.
+
+For direct image memories, supplying `Text` to an update generates a text embedding.
+When `Text` is omitted, the service reuses the vector returned by the built-in
+store. Custom stores and records without a retrievable vector fall back to text
+embedding. [Rollback](providers-and-persistence.md#5-point-in-time-reads-and-rollback)
+can restore image search only if the selected history entry contains the image vector.
 
 ## Models
 

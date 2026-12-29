@@ -6,6 +6,13 @@ public sealed record MemoryWriteRecord(Memory Memory, IReadOnlyList<float>? Embe
 
 public sealed record MemoryDeleteRecord(Memory Memory, MemoryHistoryEntry History);
 
+// Read the record and its vector together so a metadata edit can retain the
+// original embedding even after a restart or rollback.
+internal interface IMemoryEmbeddingReader
+{
+    Task<(Memory? Memory, IReadOnlyList<float>? Embedding)> GetWithEmbeddingAsync(string id, CancellationToken cancellationToken);
+}
+
 public interface ITemporalMemoryStore
 {
     Task<IReadOnlyList<Memory>> GetAllAtAsync(DateTimeOffset pointInTime, MemoryFilter? filter = null, CancellationToken cancellationToken = default);

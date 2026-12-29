@@ -4,7 +4,7 @@ using Microsoft.Extensions.VectorData;
 
 namespace MagiCore;
 
-public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore
+public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore, IMemoryEmbeddingReader
 {
     private readonly VectorStoreCollection<string, VectorDataMemoryRecord> _collection;
     private readonly VectorStoreCollection<string, VectorDataHistoryRecord>? _historyCollection;
@@ -108,6 +108,14 @@ public sealed class VectorDataMemoryStore : IMemoryStore, ITemporalMemoryStore
 
         var record = await _collection.GetAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         return record?.ToMemory();
+    }
+
+    async Task<(Memory? Memory, IReadOnlyList<float>? Embedding)> IMemoryEmbeddingReader.GetWithEmbeddingAsync(string id, CancellationToken cancellationToken)
+    {
+        Guard.NotNullOrWhiteSpace(id);
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = await _collection.GetAsync(id, new RecordRetrievalOptions { IncludeVectors = true }, cancellationToken).ConfigureAwait(false);
+        return (record?.ToMemory(), record?.Vector?.ToArray());
     }
 
     public async IAsyncEnumerable<Memory> GetAllAsync(

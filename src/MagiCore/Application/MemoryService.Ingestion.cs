@@ -100,7 +100,7 @@ public sealed partial class MemoryService : IMemoryService
                 MemoryType = addOptions.MemoryType ?? "image_memory"
             };
 
-            var history = CreateHistoryEntry(memory, MemoryHistoryEvent.Add, null, memory.Text);
+            var history = CreateHistoryEntry(memory, MemoryHistoryEvent.Add, null, memory.Text, embedding: vector);
             await store.SaveBatchAsync([new MemoryWriteRecord(memory, vector, history!)], cancellationToken);
 
             await indexLock.WaitAsync(cancellationToken);

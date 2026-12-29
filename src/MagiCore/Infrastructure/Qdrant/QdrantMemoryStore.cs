@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace MagiCore;
 
-public sealed class QdrantMemoryStore : IMemoryStore
+public sealed class QdrantMemoryStore : IMemoryStore, IMemoryEmbeddingReader
 {
     private const int ScrollPageSize = 256;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -57,14 +57,23 @@ public sealed class QdrantMemoryStore : IMemoryStore
         using var response = await SendAsync(HttpMethod.Put, $"{collectionPath}/points?wait=true", new { points }, cancellationToken);
     }
 
-    public async Task<Memory?> GetAsync(string id, CancellationToken cancellationToken = default)
+    public async Task<Memory?> GetAsync(string id, CancellationToken cancellationToken = default) =>
+        (await GetPointAsync(id, false, cancellationToken)).Memory;
+
+    Task<(Memory? Memory, IReadOnlyList<float>? Embedding)> IMemoryEmbeddingReader.GetWithEmbeddingAsync(string id, CancellationToken cancellationToken) =>
+        GetPointAsync(id, true, cancellationToken);
+
+    private async Task<(Memory? Memory, IReadOnlyList<float>? Embedding)> GetPointAsync(string id, bool withVector, CancellationToken cancellationToken)
     {
         Guard.NotNullOrWhiteSpace(id);
-        using var response = await SendAsync(HttpMethod.Get, $"{collectionPath}/points/{Uri.EscapeDataString(PointId(id))}?with_payload=true", null, cancellationToken, ensureSuccess: false);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        var path = $"{collectionPath}/points/{Uri.EscapeDataString(PointId(id))}?with_payload=true";
+        if (withVector) path += "&with_vector=true";
+        using var response = await SendAsync(HttpMethod.Get, path, null, cancellationToken, ensureSuccess: false);
+        if (response.StatusCode == HttpStatusCode.NotFound) return (null, null);
         if (!response.IsSuccessStatusCode) await ThrowRequestErrorAsync(response, cancellationToken);
         var payload = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken);
-        return ReadMemory(payload?["result"]?["payload"]?["memory"]);
+        var result = payload?["result"];
+        return (ReadMemory(result?["payload"]?["memory"]), withVector ? result?["vector"]?.Deserialize<float[]>() : null);
     }
 
     public async IAsyncEnumerable<Memory> GetAllAsync(MemoryFilter? filter = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

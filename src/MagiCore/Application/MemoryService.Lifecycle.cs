@@ -160,7 +160,10 @@ public sealed partial class MemoryService : IMemoryService
     {
         Guard.NotNull(update);
         if (update.Text is not null) Guard.NotNullOrWhiteSpace(update.Text);
-        var existing = await store.GetAsync(id, cancellationToken) ?? throw new KeyNotFoundException($"Memory '{id}' was not found.");
+        var (existing, storedVector) = update.Text is null && store is IMemoryEmbeddingReader reader
+            ? await reader.GetWithEmbeddingAsync(id, cancellationToken)
+            : (await store.GetAsync(id, cancellationToken), null);
+        if (existing is null) throw new KeyNotFoundException($"Memory '{id}' was not found.");
         var updatedMetadata = CreateUpdatedMetadata(existing, update);
         var updated = existing with
         {
@@ -170,7 +173,7 @@ public sealed partial class MemoryService : IMemoryService
             Hash = update.Text is null ? existing.Hash : ComputeHash(update.Text),
             UpdatedAt = DateTimeOffset.UtcNow
         };
-        var updatedVector = await embeddings.GenerateVectorCoreAsync(updated.Text, cancellationToken);
+        var updatedVector = storedVector ?? await embeddings.GenerateVectorCoreAsync(updated.Text, cancellationToken);
         var enrichment = update.Text is null ? null : await PrepareEnrichmentAsync(updated.Text, cancellationToken);
         var history = CreateHistoryEntry(updated, MemoryHistoryEvent.Update, existing.Text, updated.Text, embedding: updatedVector);
 
