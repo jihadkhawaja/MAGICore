@@ -15,7 +15,7 @@
 [![NuGet version](https://img.shields.io/nuget/v/MagiCore.svg)](https://www.nuget.org/packages/MagiCore)
 [![NuGet downloads](https://img.shields.io/nuget/dt/MagiCore.svg)](https://www.nuget.org/packages/MagiCore)
 [![GitHub Release](https://img.shields.io/github/v/release/jihadkhawaja/magicore?include_prereleases&label=release)](https://github.com/jihadkhawaja/magicore/releases)
-[![.NET](https://img.shields.io/badge/.NET-Standard%202.0%20%7C%208%20%7C%209%20%7C%2010-512BD4.svg)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-Standard%202.0%20%7C%208%20%7C%209%20%7C%2010%20%7C%2011-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 </div>

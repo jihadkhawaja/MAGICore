@@ -13,12 +13,14 @@ For security vulnerabilities, follow the private reporting process in the reposi
 
 ## Development prerequisites
 
-- .NET 10 SDK
-- .NET 8 and .NET 9 runtimes to execute the complete target-framework test matrix
+- .NET 11 SDK for the full build and release package
+- .NET 8, 9 and 10 runtimes to execute the earlier test targets and the .NET 10 samples
 - Git
 - For the full suite, a running Docker-compatible container runtime with the `qdrant/qdrant:v1.15.4` image cached or available to pull. Testcontainers starts Qdrant automatically.
 
 The default in-memory service and unit tests do not require an external vector database or model provider.
+
+The .NET 10 SDK can still build the existing targets. Use the .NET 11 SDK to include `net11.0` in the library, tests and local packages. Check the selected SDK with `dotnet --version`.
 
 ## Set up the repository
 

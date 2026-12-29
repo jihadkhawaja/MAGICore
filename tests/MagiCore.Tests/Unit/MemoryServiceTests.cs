@@ -1,11 +1,24 @@
 using MagiCore;
 using Microsoft.Extensions.AI;
+using System.Reflection;
+using System.Runtime.Versioning;
 using Xunit;
 
 namespace MagiCore.Tests;
 
 public sealed class MemoryServiceTests
 {
+    [Fact]
+    public void LoadsLibraryBuiltForTheTestTarget()
+    {
+        var target = typeof(MemoryServiceTests).Assembly.GetCustomAttribute<TargetFrameworkAttribute>();
+        var library = typeof(MemoryService).Assembly.GetCustomAttribute<TargetFrameworkAttribute>();
+
+        Assert.NotNull(target);
+        Assert.NotNull(library);
+        Assert.Equal(target.FrameworkName, library.FrameworkName);
+    }
+
     [Fact]
     public async Task AddAndSearchRanksRelatedMemory()
     {

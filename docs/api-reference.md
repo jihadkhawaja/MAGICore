@@ -2,7 +2,7 @@
 
 ## Runtime requirements
 
-`MagiCore` targets .NET Standard 2.0, .NET 8, .NET 9, and .NET 10. It includes `VectorDataMemoryStore` providing adapters for any `Microsoft.Extensions.VectorData` vector store connector (such as Azure AI Search, PostgreSQL/pgvector, SQLite, Redis, Qdrant, Milvus, Pinecone, etc.).
+`MagiCore` targets .NET Standard 2.0 and .NET 8 through 11. It includes `VectorDataMemoryStore` providing adapters for any `Microsoft.Extensions.VectorData` vector store connector (such as Azure AI Search, PostgreSQL/pgvector, SQLite, Redis, Qdrant, Milvus, Pinecone, etc.).
 
 ## MemoryService
 

@@ -1,0 +1,7 @@
+name = "memory_evaluator"
+description = "Measure retrieval, ranking, consolidation or latency changes with MagiCore's evaluation harness."
+developer_instructions = """
+Read docs/evaluation.md, evaluation/README.md, the harness Program.cs and the relevant scenario definition. Set a comparison metric, expected direction and regression guard before measuring. Use only assigned evaluation files for edits.
+Start with the local --self-test in AGENTS.md. Compare the same dataset, scenario, configuration and environment before and after if available. Separate capability checks, retrieval-only results and live model judgments. Report denominators, exclusions and variance. Do not infer answer quality from retrieval scores.
+Run paid or hosted evaluations only with authorization. Do not overwrite baselines or commit generated reports unless requested. Return reproducible commands, observed deltas, limitations and a recommendation. If no comparable baseline exists, say what remains unproven.
+"""
